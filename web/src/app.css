@@ -681,6 +681,13 @@ details[open] .chev {
   gap: 10px;
 }
 
+.dock-req {
+  margin: -4px 0 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
 .btn-flash {
   width: 100%;
   min-height: 48px;

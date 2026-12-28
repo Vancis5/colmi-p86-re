@@ -106,6 +106,12 @@ test('generated Python flasher (.pyw) passes --dry-run and rejects broken twoton
   assert.match(script, /FONT_TTF_B64/);
   assert.match(script, /preview_fit_rounded_png/);
   assert.match(script, /create_line\(3\.0, 8\.6, 6\.5, 12\.1, 13\.0, 4\.4/);
+  assert.match(script, /Before you flash/);
+  assert.match(script, /Use dry run instead/);
+  assert.match(script, /--simulate-missing-bleak/);
+  assert.match(script, /\[sys\.executable, "-m", "pip", "install", "bleak"\]/);
+  assert.match(script, /dry_run_locked/);
+  assert.match(script, /_draw_status_icon\(setup_rows\["watch"\]\["icon"\], "neutral"\)/);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'p86-flasher-'));
   const scriptPath = path.join(tmpDir, 'flash_store_face_0.pyw');

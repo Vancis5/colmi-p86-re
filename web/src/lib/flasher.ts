@@ -64,6 +64,7 @@ import importlib.util
 from pathlib import Path
 import queue
 import struct
+import subprocess
 import sys
 import threading
 import zlib
@@ -677,8 +678,106 @@ def load_embedded_face(return_preview: bool = False):
     return data, info
 
 
-def has_bleak() -> bool:
+def has_bleak(simulate_missing: bool = False) -> bool:
+    if simulate_missing:
+        return False
     return importlib.util.find_spec("bleak") is not None
+
+
+def _check_os() -> tuple[bool, str, str]:
+    """Return (ok, title, subtitle) for actual OS compatibility."""
+    if sys.platform == "win32":
+        ver = sys.getwindowsversion()
+        if ver.major >= 10 and ver.build >= 15063:
+            label = "Windows 11" if ver.build >= 22000 else "Windows 10"
+            return True, "Windows 10 or 11", f"Detected ({label}, build {ver.build})"
+        return False, "Windows 10 or 11", f"Build {ver.build} too old (need 15063+)"
+    if sys.platform == "darwin":
+        return True, "Supported OS", "Detected (macOS)"
+    return True, "Supported OS", f"Detected ({sys.platform})"
+
+
+def _check_python() -> tuple[bool, str, str]:
+    """Return (ok, title, subtitle) for Python >= 3.10 (PEP 604 union syntax)."""
+    vi = sys.version_info
+    ver_str = f"{vi.major}.{vi.minor}.{vi.micro}"
+    if (vi.major, vi.minor) >= (3, 10):
+        return True, "Python 3.10 or newer", f"Detected ({ver_str})"
+    return False, "Python 3.10 or newer", f"Found {ver_str} - upgrade to 3.10+"
+
+
+def _check_bluetooth_on() -> tuple[bool | None, str]:
+    """Best-effort Bluetooth radio check without importing bleak."""
+    if sys.platform == "win32":
+        ps = (
+            "Add-Type -AssemblyName System.Runtime.WindowsRuntime;"
+            "$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | "
+            "Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and "
+            "$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0];"
+            "[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null;"
+            "$op = [Windows.Devices.Radios.Radio]::GetRadiosAsync();"
+            "$net = $asTask.MakeGenericMethod([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]).Invoke($null, @($op));"
+            "$bt = $net.Result | Where-Object { $_.Kind -eq 'Bluetooth' };"
+            "if (-not $bt) { 'NONE' } else { ($bt | ForEach-Object { $_.State }) -join ',' }"
+        )
+        kwargs: dict = {"capture_output": True, "text": True, "timeout": 8}
+        if hasattr(subprocess, "CREATE_NO_WINDOW"):
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        try:
+            proc = subprocess.run(["powershell", "-NoProfile", "-Command", ps], **kwargs)
+            out = (proc.stdout or "").strip()
+            if proc.returncode != 0 or not out:
+                return None, "Could not detect"
+            if "On" in out:
+                return True, "Turned on"
+            if "NONE" in out:
+                return False, "No Bluetooth adapter found"
+            if "Off" in out or "Disabled" in out:
+                return False, "Turned off"
+            return None, f"State: {out}"
+        except Exception:
+            return None, "Could not detect"
+    if sys.platform.startswith("linux"):
+        try:
+            proc = subprocess.run(["bluetoothctl", "show"], capture_output=True, text=True, timeout=5)
+            if proc.returncode == 0:
+                if "Powered: yes" in proc.stdout:
+                    return True, "Turned on"
+                if "Powered: no" in proc.stdout:
+                    return False, "Turned off"
+        except Exception:
+            pass
+        return None, "Could not detect"
+    return None, "Check System Settings"
+
+
+def run_setup_checks(simulate_missing_bleak: bool = False, check_bt: bool = True) -> dict:
+    """Run startup requirement checks. bleak is never imported here."""
+    os_ok, os_title, os_sub = _check_os()
+    py_ok, py_title, py_sub = _check_python()
+    bleak_ok = has_bleak(simulate_missing=simulate_missing_bleak)
+    if check_bt:
+        bt_ok, bt_sub = _check_bluetooth_on()
+    else:
+        bt_ok, bt_sub = None, "Checking..."
+    checks = {
+        "os": {"ok": os_ok, "title": os_title, "sub": os_sub},
+        "python": {"ok": py_ok, "title": py_title, "sub": py_sub},
+        "bleak": {"ok": bleak_ok, "title": "bleak (Bluetooth library)", "sub": "Installed" if bleak_ok else "Not installed"},
+        "bluetooth": {"ok": bt_ok, "title": "Bluetooth", "sub": bt_sub},
+    }
+    missing = []
+    if not os_ok:
+        missing.append(os_title)
+    if not py_ok:
+        missing.append(py_title)
+    if not bleak_ok:
+        missing.append("bleak")
+    if bt_ok is False:
+        missing.append("Bluetooth")
+    checks["missing"] = missing
+    checks["all_ok"] = len(missing) == 0
+    return checks
 
 
 async def wait_for_exact(inbox, expected: bytes, log: list[str]) -> None:
@@ -911,7 +1010,7 @@ def _draw_round_rect(canvas, x1, y1, x2, y2, r, fill="", outline="", width=1, st
     return canvas.create_polygon(pts, fill=fill, outline=outline, width=width)
 
 
-def launch_gui() -> int:
+def launch_gui(simulate_missing_bleak: bool = False) -> int:
     import tkinter as tk
     from tkinter import font as tkfont, messagebox, ttk
 
@@ -963,6 +1062,7 @@ def launch_gui() -> int:
 
     if base_fam:
         ui_regular = (base_fam, -13)
+        ui_sub = (base_fam, -12)
         ui_medium = (med_fam, -13) if (med_fam and med_fam != base_fam) else (base_fam, -13)
         ui_verify = (bold_fam, -13) if (bold_fam and bold_fam != base_fam) else (base_fam, -13, "bold")
         ui_title = (bold_fam, -18) if (bold_fam and bold_fam != base_fam) else (base_fam, -18, "bold")
@@ -973,6 +1073,7 @@ def launch_gui() -> int:
     else:
         fb = "Segoe UI" if "Segoe UI" in fams else "TkDefaultFont"
         ui_regular = (fb, -13)
+        ui_sub = (fb, -12)
         ui_medium = (fb, -13)
         ui_verify = (fb, -13, "bold")
         ui_title = (fb, -18, "bold")
@@ -990,6 +1091,9 @@ def launch_gui() -> int:
         pass
     style.configure("Vertical.TScrollbar", background="#2a3342", troughcolor="#0b0f16", bordercolor="#0b0f16", arrowcolor="#aab4c5")
 
+    # Run startup setup checks (no bleak import) to decide initial screen
+    initial_checks = run_setup_checks(simulate_missing_bleak=simulate_missing_bleak, check_bt=True)
+
     events: "queue.Queue[tuple]" = queue.Queue()
     state = {
         "payload": None,
@@ -1003,6 +1107,11 @@ def launch_gui() -> int:
         "log_open": False,
         "error": None,
         "pct": 0.0,
+        "sim_missing_bleak": simulate_missing_bleak,
+        "checks": initial_checks,
+        "installing": False,
+        "dry_run_locked": False,
+        "screen": "main",
     }
 
     # --- Left column: 380x540 dot grid + watch preview ---
@@ -1041,13 +1150,265 @@ def launch_gui() -> int:
     preview_cy = (screen_y1 + screen_y2) // 2
     preview_item = left.create_image(preview_cx, preview_cy, anchor="center")
 
-    # --- Right column: 1px border + 379x540 panel ---
+    # --- Right column: 1px border + switchable 379x540 panels ---
     tk.Frame(root, bg=BORDER, width=1, height=540).place(x=380, y=0)
     panel = tk.Frame(root, bg=BG_PANEL, width=379, height=540, highlightthickness=0, bd=0)
-    panel.place(x=381, y=0)
+    setup_panel = tk.Frame(root, bg=BG_PANEL, width=379, height=540, highlightthickness=0, bd=0)
 
     PAD_X = 28
     CONTENT_W = 323  # 379 - 2 * 28
+
+    def _canvas_button(parent, x, y, w, h, r, text, font_spec, on_click, *, primary=False):
+        c = tk.Canvas(parent, width=w, height=h, bg=BG_PANEL, highlightthickness=0, bd=0, takefocus=1, cursor="hand2")
+        c.place(x=x, y=y)
+        btn_state = {"text": text, "enabled": True, "hover": False, "focused": False}
+
+        def render():
+            c.delete("all")
+            if primary:
+                if not btn_state["enabled"]:
+                    fill, out, fg = "#232c3b", "", "#5c687a"
+                elif btn_state["hover"]:
+                    fill, out, fg = PRIMARY_HOVER, "", PRIMARY_TEXT
+                else:
+                    fill, out, fg = PRIMARY_BG, "", PRIMARY_TEXT
+                if btn_state["focused"] and btn_state["enabled"]:
+                    out = ACCENT
+                _draw_round_rect(c, 1, 1, w - 1, h - 1, r, fill=fill, outline=out, width=2 if out else 0)
+            else:
+                if not btn_state["enabled"]:
+                    fill, out, fg = BG_PANEL, "#242d3d", "#566275"
+                elif btn_state["hover"]:
+                    fill, out, fg = "#1e2636", "#415066", TEXT
+                else:
+                    fill, out, fg = BG_PANEL, BORDER, TEXT
+                if btn_state["focused"] and btn_state["enabled"]:
+                    out = ACCENT
+                _draw_round_rect(c, 1, 1, w - 1, h - 1, r, fill=fill, outline=out, width=1)
+            c.create_text(w / 2, h / 2, text=btn_state["text"], fill=fg, font=font_spec)
+
+        def invoke(_event=None):
+            if btn_state["enabled"]:
+                on_click()
+
+        c.bind("<Enter>", lambda _e: (btn_state.__setitem__("hover", True), render()))
+        c.bind("<Leave>", lambda _e: (btn_state.__setitem__("hover", False), render()))
+        c.bind("<Button-1>", invoke)
+        c.bind("<space>", invoke)
+        c.bind("<Return>", invoke)
+        c.bind("<FocusIn>", lambda _e: (btn_state.__setitem__("focused", True), render()))
+        c.bind("<FocusOut>", lambda _e: (btn_state.__setitem__("focused", False), render()))
+
+        def configure(*, text=None, enabled=None):
+            if text is not None:
+                btn_state["text"] = text
+            if enabled is not None:
+                btn_state["enabled"] = enabled
+                c.configure(cursor="hand2" if enabled else "arrow", takefocus=1 if enabled else 0)
+            render()
+
+        render()
+        return c, configure
+
+    def _draw_status_icon(canvas, kind: str) -> None:
+        """Draw Lucide check (ok), amber ! (fail), or neutral info circle (reminder/unknown)."""
+        canvas.delete("all")
+        if kind == "ok":
+            canvas.create_line(3.0, 8.6, 6.5, 12.1, 13.0, 4.4, fill=VERIFIED, width=2.2, capstyle="round", joinstyle="round")
+        elif kind == "fail":
+            canvas.create_line(8.0, 3.0, 8.0, 9.2, fill=ACCENT, width=2.2, capstyle="round")
+            canvas.create_oval(6.9, 11.4, 9.1, 13.6, fill=ACCENT, outline="")
+        else:
+            canvas.create_oval(2.0, 2.0, 14.0, 14.0, outline=TEXT_MUTED, width=1.6)
+            canvas.create_oval(7.0, 7.0, 9.0, 9.0, fill=TEXT_MUTED, outline="")
+
+    # ======================== SETUP CHECK PANEL ========================
+    tk.Label(
+        setup_panel,
+        text="Before you flash",
+        bg=BG_PANEL,
+        fg=TEXT,
+        font=ui_title,
+        anchor="w",
+    ).place(x=PAD_X, y=30, width=CONTENT_W, height=28)
+
+    setup_sub_var = tk.StringVar(value="")
+    tk.Label(
+        setup_panel,
+        textvariable=setup_sub_var,
+        bg=BG_PANEL,
+        fg=TEXT_MUTED,
+        font=ui_regular,
+        anchor="w",
+    ).place(x=PAD_X, y=62, width=CONTENT_W, height=20)
+
+    setup_rows: dict[str, dict] = {}
+    row_defs = (
+        ("os", "Windows 10 or 11", ""),
+        ("python", "Python 3.10 or newer", ""),
+        ("bleak", "bleak (Bluetooth library)", ""),
+        ("bluetooth", "Bluetooth", ""),
+        ("watch", "Watch", "Keep it charged and nearby"),
+    )
+    ry = 96
+    ROW_H = 56
+    for idx, (key, title_txt, sub_txt) in enumerate(row_defs):
+        ic = tk.Canvas(setup_panel, width=16, height=16, bg=BG_PANEL, highlightthickness=0, bd=0)
+        ic.place(x=PAD_X, y=ry + 18)
+        t_var = tk.StringVar(value=title_txt)
+        s_var = tk.StringVar(value=sub_txt)
+        text_w = CONTENT_W - 28 - (92 if key in ("bleak", "bluetooth") else 0)
+        tk.Label(setup_panel, textvariable=t_var, bg=BG_PANEL, fg=TEXT, font=ui_verify, anchor="w").place(
+            x=PAD_X + 28, y=ry + 9, width=text_w, height=20
+        )
+        s_lbl = tk.Label(setup_panel, textvariable=s_var, bg=BG_PANEL, fg=TEXT_MUTED, font=ui_sub, anchor="w")
+        s_lbl.place(x=PAD_X + 28, y=ry + 29, width=text_w, height=18)
+        if idx < len(row_defs) - 1:
+            tk.Frame(setup_panel, bg=BORDER, width=CONTENT_W, height=1).place(x=PAD_X, y=ry + ROW_H)
+        setup_rows[key] = {"icon": ic, "title": t_var, "sub": s_var, "sub_lbl": s_lbl}
+        ry += ROW_H
+
+    # Install / Recheck inline buttons on setup screen
+    setup_err_var = tk.StringVar(value="")
+    setup_err_lbl = tk.Label(
+        setup_panel,
+        textvariable=setup_err_var,
+        bg=BG_PANEL,
+        fg=DANGER,
+        font=(mono_family, -10),
+        anchor="nw",
+        justify="left",
+        wraplength=CONTENT_W,
+    )
+    setup_err_lbl.place(x=PAD_X, y=376, width=CONTENT_W, height=28)
+
+    def show_screen(name: str) -> None:
+        state["screen"] = name
+        if name == "setup":
+            panel.place_forget()
+            setup_panel.place(x=381, y=0)
+        else:
+            setup_panel.place_forget()
+            panel.place(x=381, y=0)
+
+    def _start_install_bleak() -> None:
+        if state["installing"]:
+            return
+        state["installing"] = True
+        setup_err_var.set("")
+        setup_rows["bleak"]["sub"].set("Installing bleak...")
+        setup_rows["bleak"]["sub_lbl"].configure(fg=TEXT)
+        install_btn_cfg(text="...", enabled=False)
+        recheck_btn_cfg(enabled=False)
+        continue_btn_cfg(enabled=False)
+
+        def worker() -> None:
+            kwargs: dict = {"capture_output": True, "text": True, "timeout": 180}
+            if hasattr(subprocess, "CREATE_NO_WINDOW"):
+                kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+            ok = False
+            msg = ""
+            try:
+                proc = subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "bleak"],
+                    **kwargs,
+                )
+                if proc.returncode == 0:
+                    ok = True
+                else:
+                    msg = (proc.stderr or proc.stdout or f"pip exited {proc.returncode}").strip()
+            except Exception as exc:
+                msg = str(exc)
+            # Recheck off the UI thread so the window never freezes.
+            res = run_setup_checks(simulate_missing_bleak=(False if ok else state["sim_missing_bleak"]), check_bt=True)
+            events.put(("install_done", ok, msg, res))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _recheck_setup() -> None:
+        if state["installing"]:
+            return
+        setup_rows["bluetooth"]["sub"].set("Checking...")
+        recheck_btn_cfg(enabled=False)
+
+        def worker() -> None:
+            res = run_setup_checks(simulate_missing_bleak=state["sim_missing_bleak"], check_bt=True)
+            events.put(("recheck_done", res))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    install_c, install_btn_cfg = _canvas_button(
+        setup_panel, PAD_X + CONTENT_W - 82, 96 + ROW_H * 2 + 10, 82, 36, 8, "Install", ui_medium, _start_install_bleak, primary=False
+    )
+    recheck_c, recheck_btn_cfg = _canvas_button(
+        setup_panel, PAD_X + CONTENT_W - 82, 96 + ROW_H * 3 + 10, 82, 36, 8, "Recheck", ui_medium, _recheck_setup, primary=False
+    )
+
+    def _on_continue() -> None:
+        if not state["checks"]["all_ok"]:
+            return
+        state["dry_run_locked"] = False
+        show_screen("main")
+        refresh_buttons()
+
+    def _on_use_dry_run() -> None:
+        state["dry_run_locked"] = not state["checks"]["all_ok"]
+        dry_run_var.set(True)
+        show_screen("main")
+        status_var.set("Ready, simulated watch (dry run locked)" if state["dry_run_locked"] else "Ready, simulated watch")
+        status_lbl.configure(fg=TEXT_MUTED)
+        refresh_buttons()
+
+    _cont_c, continue_btn_cfg = _canvas_button(setup_panel, PAD_X, 408, CONTENT_W, 48, 8, "Continue", ui_btn_bold, _on_continue, primary=True)
+    _dry_c, _use_dry_cfg = _canvas_button(setup_panel, PAD_X, 468, CONTENT_W, 44, 8, "Use dry run instead", ui_medium, _on_use_dry_run, primary=False)
+
+    def render_setup_checks() -> None:
+        chk = state["checks"]
+        missing = chk["missing"]
+        n = len(missing)
+        if n == 0:
+            setup_sub_var.set("All requirements met")
+        elif n == 1:
+            setup_sub_var.set("1 thing is missing")
+        else:
+            setup_sub_var.set(f"{n} things are missing")
+
+        for k in ("os", "python", "bleak", "bluetooth"):
+            row = setup_rows[k]
+            info_k = chk[k]
+            row["title"].set(info_k["title"])
+            row["sub"].set(info_k["sub"])
+            if info_k["ok"] is True:
+                _draw_status_icon(row["icon"], "ok")
+                row["sub_lbl"].configure(fg=TEXT_MUTED)
+            elif info_k["ok"] is False:
+                _draw_status_icon(row["icon"], "fail")
+                row["sub_lbl"].configure(fg=DANGER)
+            else:
+                _draw_status_icon(row["icon"], "neutral")
+                row["sub_lbl"].configure(fg=TEXT_MUTED)
+
+        # Watch row is strictly a reminder, never a detected check
+        _draw_status_icon(setup_rows["watch"]["icon"], "neutral")
+
+        if chk["bleak"]["ok"] is True:
+            install_c.place_forget()
+        else:
+            install_c.place(x=PAD_X + CONTENT_W - 82, y=96 + ROW_H * 2 + 10)
+            if not state["installing"]:
+                install_btn_cfg(text="Install", enabled=True)
+
+        if chk["bluetooth"]["ok"] is False:
+            recheck_c.place(x=PAD_X + CONTENT_W - 82, y=96 + ROW_H * 3 + 10)
+            recheck_btn_cfg(text="Recheck", enabled=not state["installing"])
+        else:
+            recheck_c.place_forget()
+
+        continue_btn_cfg(enabled=bool(chk["all_ok"] and not state["installing"]))
+
+    render_setup_checks()
+
+    # ======================== MAIN FLASHER PANEL ========================
 
     # Filename (18px bold)
     filename_lbl = tk.Label(
@@ -1122,7 +1483,7 @@ def launch_gui() -> int:
         ).place(x=PAD_X + 88, y=detail_y, width=CONTENT_W - 88, height=22)
         detail_y += 26
 
-    # Inline notice (missing bleak / error message)
+    # Inline notice (missing bleak / dry run lock / error message)
     notice_var = tk.StringVar(value="")
     notice_lbl = tk.Label(
         panel,
@@ -1163,58 +1524,6 @@ def launch_gui() -> int:
     # --- Bottom control block ---
     dry_run_var = tk.BooleanVar(value=True)
 
-    def _canvas_button(parent, x, y, w, h, r, text, font_spec, on_click, *, primary=False):
-        c = tk.Canvas(parent, width=w, height=h, bg=BG_PANEL, highlightthickness=0, bd=0, takefocus=1, cursor="hand2")
-        c.place(x=x, y=y)
-        btn_state = {"text": text, "enabled": True, "hover": False, "focused": False}
-
-        def render():
-            c.delete("all")
-            if primary:
-                if not btn_state["enabled"]:
-                    fill, out, fg = "#232c3b", "", "#5c687a"
-                elif btn_state["hover"]:
-                    fill, out, fg = PRIMARY_HOVER, "", PRIMARY_TEXT
-                else:
-                    fill, out, fg = PRIMARY_BG, "", PRIMARY_TEXT
-                if btn_state["focused"] and btn_state["enabled"]:
-                    out = ACCENT
-                _draw_round_rect(c, 1, 1, w - 1, h - 1, r, fill=fill, outline=out, width=2 if out else 0)
-            else:
-                if not btn_state["enabled"]:
-                    fill, out, fg = BG_PANEL, "#242d3d", "#566275"
-                elif btn_state["hover"]:
-                    fill, out, fg = "#1e2636", "#415066", TEXT
-                else:
-                    fill, out, fg = BG_PANEL, BORDER, TEXT
-                if btn_state["focused"] and btn_state["enabled"]:
-                    out = ACCENT
-                _draw_round_rect(c, 1, 1, w - 1, h - 1, r, fill=fill, outline=out, width=1)
-            c.create_text(w / 2, h / 2, text=btn_state["text"], fill=fg, font=font_spec)
-
-        def invoke(_event=None):
-            if btn_state["enabled"]:
-                on_click()
-
-        c.bind("<Enter>", lambda _e: (btn_state.__setitem__("hover", True), render()))
-        c.bind("<Leave>", lambda _e: (btn_state.__setitem__("hover", False), render()))
-        c.bind("<Button-1>", invoke)
-        c.bind("<space>", invoke)
-        c.bind("<Return>", invoke)
-        c.bind("<FocusIn>", lambda _e: (btn_state.__setitem__("focused", True), render()))
-        c.bind("<FocusOut>", lambda _e: (btn_state.__setitem__("focused", False), render()))
-
-        def configure(*, text=None, enabled=None):
-            if text is not None:
-                btn_state["text"] = text
-            if enabled is not None:
-                btn_state["enabled"] = enabled
-                c.configure(cursor="hand2" if enabled else "arrow", takefocus=1 if enabled else 0)
-            render()
-
-        render()
-        return c, configure
-
     # Dry run toggle switch (Canvas pill)
     toggle_enabled = {"ok": True, "focused": False}
     toggle_canvas = tk.Canvas(panel, width=44, height=24, bg=BG_PANEL, highlightthickness=0, bd=0, takefocus=1, cursor="hand2")
@@ -1233,7 +1542,7 @@ def launch_gui() -> int:
         toggle_canvas.create_oval(cx - 8, 12 - 8, cx + 8, 12 + 8, fill=knob, outline="")
 
     def flip_toggle(_event=None):
-        if toggle_enabled["ok"]:
+        if toggle_enabled["ok"] and not state["dry_run_locked"]:
             dry_run_var.set(not dry_run_var.get())
 
     toggle_canvas.bind("<Button-1>", flip_toggle)
@@ -1312,26 +1621,38 @@ def launch_gui() -> int:
         set_log_open(not state["log_open"])
 
     def refresh_buttons() -> None:
+        if state["dry_run_locked"]:
+            dry_run_var.set(True)
         is_dry = dry_run_var.get()
-        bleak_ok = has_bleak()
-        if not is_dry and not bleak_ok:
+        bleak_ok = has_bleak(simulate_missing=state["sim_missing_bleak"])
+        if state["dry_run_locked"]:
+            miss = ", ".join(state["checks"]["missing"]) or "requirements"
+            notice_var.set(f"Dry run locked: missing {miss}")
+            notice_lbl.configure(fg=ACCENT)
+        elif not is_dry and not bleak_ok:
             notice_var.set("bleak missing. Install with:\\npython -m pip install bleak")
+            notice_lbl.configure(fg=DANGER)
         elif state["error"]:
             notice_var.set(state["error"])
+            notice_lbl.configure(fg=DANGER)
         else:
             notice_var.set("")
 
-        if state["busy"]:
+        if state["busy"] or state["dry_run_locked"]:
             toggle_enabled["ok"] = False
             toggle_canvas.configure(cursor="arrow", takefocus=0)
+            dry_lbl.configure(fg=TEXT_MUTED if state["dry_run_locked"] else TEXT, cursor="arrow")
+        else:
+            toggle_enabled["ok"] = True
+            toggle_canvas.configure(cursor="hand2", takefocus=1)
+            dry_lbl.configure(fg=TEXT, cursor="hand2")
+        render_toggle()
+
+        if state["busy"]:
             scan_btn_cfg(enabled=False)
             flash_btn_cfg(enabled=False)
-            render_toggle()
             return
 
-        toggle_enabled["ok"] = True
-        toggle_canvas.configure(cursor="hand2", takefocus=1)
-        render_toggle()
         if is_dry:
             scan_btn_cfg(enabled=False)
             flash_btn_cfg(text="Simulate flash", enabled=state["verified"])
@@ -1342,6 +1663,9 @@ def launch_gui() -> int:
 
     def on_dry_run_toggle(*_args) -> None:
         state["error"] = None
+        if state["dry_run_locked"] and not dry_run_var.get():
+            dry_run_var.set(True)
+            return
         if dry_run_var.get():
             status_var.set("Ready, simulated watch")
             status_lbl.configure(fg=TEXT_MUTED)
@@ -1351,7 +1675,7 @@ def launch_gui() -> int:
             state["target"] = None
             state["sw_rev"] = None
             set_progress(0.0)
-            if not has_bleak():
+            if not has_bleak(simulate_missing=state["sim_missing_bleak"]):
                 status_var.set("bleak is not installed")
                 status_lbl.configure(fg=DANGER)
                 append_log("Missing dependency: bleak. Run: python -m pip install bleak")
@@ -1363,7 +1687,7 @@ def launch_gui() -> int:
     def start_scan() -> None:
         if state["busy"] or dry_run_var.get():
             return
-        if not has_bleak():
+        if not has_bleak(simulate_missing=state["sim_missing_bleak"]):
             state["error"] = "bleak missing. Install with:\\npython -m pip install bleak"
             status_var.set("bleak is not installed")
             status_lbl.configure(fg=DANGER)
@@ -1460,7 +1784,25 @@ def launch_gui() -> int:
             while True:
                 ev = events.get_nowait()
                 kind = ev[0]
-                if kind == "scan_done":
+                if kind == "install_done":
+                    _, ok, msg, res = ev
+                    state["installing"] = False
+                    if ok:
+                        state["sim_missing_bleak"] = False
+                        setup_err_var.set("")
+                        append_log("Installed bleak successfully. Rechecked requirements.")
+                    else:
+                        short = msg.splitlines()[-1][:140] if msg else "pip install failed"
+                        setup_err_var.set(short)
+                        append_log(f"PIP ERROR: {msg}")
+                        messagebox.showerror("Install failed", msg)
+                    state["checks"] = res
+                    render_setup_checks()
+                elif kind == "recheck_done":
+                    _, res = ev
+                    state["checks"] = res
+                    render_setup_checks()
+                elif kind == "scan_done":
                     _, target, sw_rev, err = ev
                     state["busy"] = False
                     if err:
@@ -1592,6 +1934,7 @@ def launch_gui() -> int:
         set_log_open(True)
         messagebox.showerror("Verification failed", str(exc))
 
+    show_screen("main" if state["checks"]["all_ok"] else "setup")
     refresh_buttons()
     root.after(50, poll_events)
     root.mainloop()
@@ -1601,11 +1944,12 @@ def launch_gui() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Self-contained Colmi P86 (0x74) GUI flasher")
     parser.add_argument("--dry-run", action="store_true", help="headless verify and simulate upload without Bluetooth or GUI")
+    parser.add_argument("--simulate-missing-bleak", action="store_true", help="simulate missing bleak to test the setup check screen")
     args = parser.parse_args()
     if args.dry_run:
         return run_cli_dry_run()
     try:
-        return launch_gui()
+        return launch_gui(simulate_missing_bleak=args.simulate_missing_bleak)
     except Exception as exc:
         # No console in .pyw; try to show a native error dialog.
         try:

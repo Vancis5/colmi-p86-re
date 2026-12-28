@@ -1,14 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
-    buildTwoToneFace,
+    buildFace,
     clampBgOffsets,
     createBuildCoordinator,
     renderMockFrame,
     SCREEN_H,
     SCREEN_W,
     type BuildOutput,
-    type TwoToneConfig,
+    type FaceMode,
+    type StudioConfig,
   } from './lib/builder.ts';
   import { flashFaceBle } from './lib/ble.ts';
   import { generateFlasherScript } from './lib/flasher.ts';
@@ -146,7 +147,9 @@
     return null;
   }
 
-  function onHexInput(key: 'hourColor' | 'minColor' | 'bgColor', e: Event) {
+  type ColorKey = 'hourColor' | 'minColor' | 'bgColor' | 'weekdayColor' | 'statColor' | 'dialColor' | 'hourHandColor' | 'minHandColor' | 'secHandColor' | 'animAccent';
+
+  function onHexInput(key: ColorKey, e: Event) {
     const v = normalizeHex((e.currentTarget as HTMLInputElement).value);
     if (v) {
       cfg[key] = v;
@@ -154,13 +157,22 @@
     }
   }
 
-  function onHexBlur(key: 'hourColor' | 'minColor' | 'bgColor', e: Event) {
+  function onHexBlur(key: ColorKey, e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     input.value = cfg[key];
   }
 
-  const PRESETS: Record<string, Partial<TwoToneConfig>> = {
+  const MODES: Array<{ id: FaceMode; label: string }> = [
+    { id: 'digital', label: 'Digital' },
+    { id: 'weekday', label: 'Weekday' },
+    { id: 'telemetry', label: 'Telemetry' },
+    { id: 'analog', label: 'Analog' },
+    { id: 'animated', label: 'Animated' },
+  ];
+
+  const PRESETS: Record<string, Partial<StudioConfig>> = {
     'Two-Tone Minimal': {
+      mode: 'digital',
       bgColor: '#000000',
       hourColor: '#f4f4f5',
       minColor: '#f59e0b',
@@ -174,6 +186,7 @@
       digitGap: 14,
     },
     'Pure Mono': {
+      mode: 'digital',
       bgColor: '#000000',
       hourColor: '#ffffff',
       minColor: '#71717a',
@@ -187,6 +200,7 @@
       digitGap: 14,
     },
     'Warm Editorial': {
+      mode: 'digital',
       bgColor: '#18181b',
       hourColor: '#fef3c7',
       minColor: '#fb7185',
@@ -199,18 +213,55 @@
       minY: 246,
       digitGap: 12,
     },
+    'Typography Analog': {
+      mode: 'analog',
+      bgColor: '#d9bfa0',
+      dialStyle: 'typography',
+      dialColor: '#27272a',
+      hourHandColor: '#18181b',
+      minHandColor: '#18181b',
+      secHandColor: '#dc2626',
+      showSecHand: true,
+      fontFamily: 'Georgia, serif',
+    },
+    'Sport Telemetry': {
+      mode: 'telemetry',
+      bgColor: '#09090b',
+      hourColor: '#f4f4f5',
+      minColor: '#f59e0b',
+      weekdayColor: '#a1a1aa',
+      statColor: '#4ade80',
+      fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+      fontWeight: 700,
+      fontSize: 112,
+      digitW: 88,
+      digitH: 120,
+      hourY: 84,
+      minY: 214,
+      digitGap: 12,
+      weekdayY: 30,
+      weekdaySize: 22,
+      weekdayFull: false,
+      statSize: 24,
+      stepsX: 110,
+      stepsY: 368,
+      calX: 258,
+      calY: 368,
+    },
   };
 
-  let cfg = $state<TwoToneConfig>({
+  let cfg = $state<StudioConfig>({
+    mode: 'digital',
     bgColor: '#080808',
     bgImage: null,
     bgZoom: 1,
     bgOffsetX: 0,
     bgOffsetY: 0,
     bgExposure: 100,
-    bgContrast: 100,
+    bgContrast: 0,
     bgSaturation: 100,
     bgBlur: 0,
+    bgVignette: 0,
     fontFamily: '"Unbounded", sans-serif',
     fontWeight: 700,
     fontSize: 136,
@@ -221,6 +272,26 @@
     hourY: 92,
     minY: 226,
     digitGap: 14,
+    weekdayColor: '#a1a1aa',
+    weekdaySize: 24,
+    weekdayY: 24,
+    weekdayFull: true,
+    statColor: '#4ade80',
+    statSize: 24,
+    stepsX: 110,
+    stepsY: 376,
+    calX: 258,
+    calY: 376,
+    dialStyle: 'typography',
+    dialColor: '#27272a',
+    hourHandColor: '#f4f4f5',
+    minHandColor: '#f4f4f5',
+    secHandColor: '#f59e0b',
+    showSecHand: true,
+    animFrames: [],
+    animAccent: '#f59e0b',
+    animY: 24,
+    animSize: 120,
   });
 
   let activePreset = $state<string | null>(null);
@@ -238,7 +309,7 @@
   let buildDirty = $state(false);
   let buildResult = $state<BuildOutput | null>(null);
   let buildError = $state<string | null>(null);
-  const buildCoord = createBuildCoordinator();
+  const buildCoord = createBuildCoordinator((c) => buildFace(c as StudioConfig));
   let activeBuildToken = 0;
 
   let inspectResult = $state<{ name: string; report: VerifyReport; sha256: string; bin: Uint8Array } | null>(null);
@@ -310,9 +381,67 @@
     fontLoading = false;
   }
 
+  function selectMode(mode: FaceMode) {
+    activePreset = null;
+    inspectResult = null;
+    inspectError = null;
+    cfg.mode = mode;
+    if (mode === 'animated') {
+      cfg.fontSize = 96;
+      cfg.digitW = 76;
+      cfg.digitH = 104;
+      cfg.weekdayY = 160;
+      cfg.hourY = 204;
+      cfg.minY = 316;
+    } else if (mode === 'telemetry') {
+      cfg.fontSize = 112;
+      cfg.digitW = 88;
+      cfg.digitH = 120;
+      cfg.weekdayY = 26;
+      cfg.hourY = 78;
+      cfg.minY = 208;
+    } else if (mode === 'weekday') {
+      cfg.fontSize = 120;
+      cfg.digitW = 94;
+      cfg.digitH = 130;
+      cfg.weekdayY = 30;
+      cfg.hourY = 86;
+      cfg.minY = 248;
+    } else if (mode === 'digital') {
+      cfg.fontSize = 136;
+      cfg.digitW = 136;
+      cfg.digitH = 144;
+      cfg.hourY = 92;
+      cfg.minY = 226;
+    }
+    markDirty();
+  }
+
+  async function onAnimFramesUpload(ev: Event) {
+    const input = ev.target as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    if (!files.length) return;
+    const imgs: HTMLImageElement[] = [];
+    for (const file of files.slice(0, 12)) {
+      const url = URL.createObjectURL(file);
+      const img = await new Promise<HTMLImageElement>((res, rej) => {
+        const el = new Image();
+        el.onload = () => res(el);
+        el.onerror = rej;
+        el.src = url;
+      });
+      URL.revokeObjectURL(url);
+      imgs.push(img);
+    }
+    cfg.animFrames = imgs;
+    markDirty();
+    input.value = '';
+  }
+
   $effect(() => {
     if (!canvasEl) return;
     void [
+      cfg.mode,
       cfg.bgColor,
       cfg.bgImage,
       cfg.bgZoom,
@@ -322,6 +451,7 @@
       cfg.bgContrast,
       cfg.bgSaturation,
       cfg.bgBlur,
+      cfg.bgVignette,
       cfg.fontFamily,
       cfg.fontWeight,
       cfg.fontSize,
@@ -332,6 +462,26 @@
       cfg.hourY,
       cfg.minY,
       cfg.digitGap,
+      cfg.weekdayColor,
+      cfg.weekdaySize,
+      cfg.weekdayY,
+      cfg.weekdayFull,
+      cfg.statColor,
+      cfg.statSize,
+      cfg.stepsX,
+      cfg.stepsY,
+      cfg.calX,
+      cfg.calY,
+      cfg.dialStyle,
+      cfg.dialColor,
+      cfg.hourHandColor,
+      cfg.minHandColor,
+      cfg.secHandColor,
+      cfg.showSecHand,
+      cfg.animFrames,
+      cfg.animAccent,
+      cfg.animY,
+      cfg.animSize,
       mockTime,
     ];
     renderMockFrame(canvasEl, cfg, mockTime);
@@ -380,9 +530,10 @@
     cfg.bgOffsetX = 0;
     cfg.bgOffsetY = 0;
     cfg.bgExposure = 100;
-    cfg.bgContrast = 100;
+    cfg.bgContrast = 0;
     cfg.bgSaturation = 100;
     cfg.bgBlur = 0;
+    cfg.bgVignette = 0;
     markDirty();
   }
 
@@ -469,10 +620,11 @@
   async function downloadBin() {
     const fresh = await runBuild();
     if (!fresh) return;
+    const verHex = `0x${fresh.report.ver.toString(16).padStart(4, '0')}`;
     const blob = new Blob([new Uint8Array(fresh.bin)], { type: 'application/octet-stream' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'p86_twotone_0x0002.bin';
+    a.download = `p86_${cfg.mode}_${verHex}.bin`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -480,7 +632,8 @@
   async function downloadFlasher() {
     const fresh = await runBuild();
     if (!fresh) return;
-    const faceName = 'p86_twotone_0x0002.bin';
+    const verHex = `0x${fresh.report.ver.toString(16).padStart(4, '0')}`;
+    const faceName = `p86_${cfg.mode}_${verHex}.bin`;
     const script = generateFlasherScript(fresh.bin, faceName, fresh.sha256);
     const blob = new Blob([script], { type: 'text/x-python;charset=utf-8' });
     const a = document.createElement('a');
@@ -738,6 +891,23 @@
   <aside class="sidebar" aria-label="Face settings">
     <div class="ov panel-scroll" {@attach overlayScroll}>
       <div class="sc body">
+        <!-- Face type -->
+        <div class="section-group">
+          <h2>Face type</h2>
+          <div class="row">
+            {#each MODES as m}
+              <button
+                type="button"
+                class="btn"
+                aria-pressed={cfg.mode === m.id}
+                onclick={() => selectMode(m.id)}
+              >
+                {m.label}
+              </button>
+            {/each}
+          </div>
+        </div>
+
         <!-- Presets -->
         <div class="section-group">
           <h2>Start from a preset</h2>
@@ -759,74 +929,70 @@
         <div class="section-group">
           <h2>Colors</h2>
           <div class="colors-row">
-            <div class="color-item">
-              <input
-                type="color"
-                aria-label="Pick Hours color"
-                bind:value={cfg.hourColor}
-                oninput={markEdited}
-                class="swatch-input"
-              />
-              <span class="color-meta">
-                <span class="color-label">Hours</span>
-                <input
-                  type="text"
-                  class="color-hex-input"
-                  aria-label="Hours hex color"
-                  value={cfg.hourColor}
-                  oninput={(e) => onHexInput('hourColor', e)}
-                  onblur={(e) => onHexBlur('hourColor', e)}
-                  spellcheck="false"
-                  maxlength="7"
-                />
-              </span>
-            </div>
-
-            <div class="color-item">
-              <input
-                type="color"
-                aria-label="Pick Minutes color"
-                bind:value={cfg.minColor}
-                oninput={markEdited}
-                class="swatch-input"
-              />
-              <span class="color-meta">
-                <span class="color-label">Minutes</span>
-                <input
-                  type="text"
-                  class="color-hex-input"
-                  aria-label="Minutes hex color"
-                  value={cfg.minColor}
-                  oninput={(e) => onHexInput('minColor', e)}
-                  onblur={(e) => onHexBlur('minColor', e)}
-                  spellcheck="false"
-                  maxlength="7"
-                />
-              </span>
-            </div>
-
-            <div class="color-item">
-              <input
-                type="color"
-                aria-label="Pick Background color"
-                bind:value={cfg.bgColor}
-                oninput={markEdited}
-                class="swatch-input"
-              />
-              <span class="color-meta">
-                <span class="color-label">Background</span>
-                <input
-                  type="text"
-                  class="color-hex-input"
-                  aria-label="Background hex color"
-                  value={cfg.bgColor}
-                  oninput={(e) => onHexInput('bgColor', e)}
-                  onblur={(e) => onHexBlur('bgColor', e)}
-                  spellcheck="false"
-                  maxlength="7"
-                />
-              </span>
-            </div>
+            {#if cfg.mode === 'analog'}
+              {#each [
+                ['bgColor', 'Dial BG'],
+                ['dialColor', 'Markers'],
+                ['hourHandColor', 'Hour hand'],
+                ['minHandColor', 'Min hand'],
+                ['secHandColor', 'Sec hand'],
+              ] as [key, label]}
+                <div class="color-item">
+                  <input
+                    type="color"
+                    aria-label={`Pick ${label} color`}
+                    bind:value={cfg[key as ColorKey]}
+                    oninput={markEdited}
+                    class="swatch-input"
+                  />
+                  <span class="color-meta">
+                    <span class="color-label">{label}</span>
+                    <input
+                      type="text"
+                      class="color-hex-input"
+                      aria-label={`${label} hex color`}
+                      value={cfg[key as ColorKey]}
+                      oninput={(e) => onHexInput(key as ColorKey, e)}
+                      onblur={(e) => onHexBlur(key as ColorKey, e)}
+                      spellcheck="false"
+                      maxlength="7"
+                    />
+                  </span>
+                </div>
+              {/each}
+            {:else}
+              {#each [
+                ['hourColor', 'Hours'],
+                ['minColor', 'Minutes'],
+                ['bgColor', 'Background'],
+                ...(cfg.mode !== 'digital' ? [['weekdayColor', 'Weekday']] : []),
+                ...(cfg.mode === 'telemetry' ? [['statColor', 'Stats']] : []),
+                ...(cfg.mode === 'animated' ? [['animAccent', 'Animation']] : []),
+              ] as [key, label]}
+                <div class="color-item">
+                  <input
+                    type="color"
+                    aria-label={`Pick ${label} color`}
+                    bind:value={cfg[key as ColorKey]}
+                    oninput={markEdited}
+                    class="swatch-input"
+                  />
+                  <span class="color-meta">
+                    <span class="color-label">{label}</span>
+                    <input
+                      type="text"
+                      class="color-hex-input"
+                      aria-label={`${label} hex color`}
+                      value={cfg[key as ColorKey]}
+                      oninput={(e) => onHexInput(key as ColorKey, e)}
+                      onblur={(e) => onHexBlur(key as ColorKey, e)}
+                      spellcheck="false"
+                      maxlength="7"
+                    />
+                  </span>
+                </div>
+              {/each}
+            {/if}
           </div>
         </div>
 
@@ -911,95 +1077,229 @@
           </div>
         </div>
 
-        <!-- Size and position -->
-        <div class="section-group">
-          <h2>Size and position</h2>
-          <div class="grid-2">
-            <label class="slider-field">
-              <span class="slider-label">Font size</span>
-              <span class="slider-val">{cfg.fontSize} px</span>
-              <input
-                type="range"
-                min="72"
-                max="160"
-                bind:value={cfg.fontSize}
-                oninput={markEdited}
-                style="--slider-progress: {pct(cfg.fontSize, 72, 160)}"
-                class="range-slider"
-              />
-            </label>
-
-            <label class="slider-field">
-              <span class="slider-label">Gap</span>
-              <span class="slider-val">{cfg.digitGap} px</span>
-              <input
-                type="range"
-                min="0"
-                max="40"
-                bind:value={cfg.digitGap}
-                oninput={markEdited}
-                style="--slider-progress: {pct(cfg.digitGap, 0, 40)}"
-                class="range-slider"
-              />
-            </label>
-
-            <label class="slider-field">
-              <span class="slider-label">Hours Y</span>
-              <span class="slider-val">{cfg.hourY}</span>
-              <input
-                type="range"
-                min="16"
-                max="180"
-                bind:value={cfg.hourY}
-                oninput={markEdited}
-                style="--slider-progress: {pct(cfg.hourY, 16, 180)}"
-                class="range-slider"
-              />
-            </label>
-
-            <label class="slider-field">
-              <span class="slider-label">Minutes Y</span>
-              <span class="slider-val">{cfg.minY}</span>
-              <input
-                type="range"
-                min="160"
-                max="300"
-                bind:value={cfg.minY}
-                oninput={markEdited}
-                style="--slider-progress: {pct(cfg.minY, 160, 300)}"
-                class="range-slider"
-              />
-            </label>
-
-            <label class="slider-field">
-              <span class="slider-label">Digit width</span>
-              <span class="slider-val">{cfg.digitW}</span>
-              <input
-                type="range"
-                min="64"
-                max="160"
-                bind:value={cfg.digitW}
-                oninput={markEdited}
-                style="--slider-progress: {pct(cfg.digitW, 64, 160)}"
-                class="range-slider"
-              />
-            </label>
-
-            <label class="slider-field">
-              <span class="slider-label">Digit height</span>
-              <span class="slider-val">{cfg.digitH}</span>
-              <input
-                type="range"
-                min="80"
-                max="180"
-                bind:value={cfg.digitH}
-                oninput={markEdited}
-                style="--slider-progress: {pct(cfg.digitH, 80, 180)}"
-                class="range-slider"
-              />
-            </label>
+        <!-- Size and position / Analog dial -->
+        {#if cfg.mode === 'analog'}
+          <div class="section-group">
+            <h2>Dial &amp; hands</h2>
+            <div class="row">
+              {#each ['typography', 'ticks', 'minimal', 'none'] as style}
+                <button
+                  type="button"
+                  class="btn"
+                  aria-pressed={cfg.dialStyle === style}
+                  onclick={() => {
+                    cfg.dialStyle = style as StudioConfig['dialStyle'];
+                    markEdited();
+                  }}
+                >
+                  {style[0].toUpperCase() + style.slice(1)}
+                </button>
+              {/each}
+            </div>
+            <div class="row">
+              <button
+                type="button"
+                class="btn"
+                aria-pressed={cfg.showSecHand}
+                onclick={() => {
+                  cfg.showSecHand = !cfg.showSecHand;
+                  markEdited();
+                }}
+              >
+                {cfg.showSecHand ? 'Second hand: On' : 'Second hand: Off'}
+              </button>
+            </div>
           </div>
-        </div>
+        {:else}
+          <div class="section-group">
+            <h2>Size and position</h2>
+            <div class="grid-2">
+              <label class="slider-field">
+                <span class="slider-label">Font size</span>
+                <span class="slider-val">{cfg.fontSize} px</span>
+                <input
+                  type="range"
+                  min="72"
+                  max="160"
+                  bind:value={cfg.fontSize}
+                  oninput={markEdited}
+                  style="--slider-progress: {pct(cfg.fontSize, 72, 160)}"
+                  class="range-slider"
+                />
+              </label>
+
+              <label class="slider-field">
+                <span class="slider-label">Gap</span>
+                <span class="slider-val">{cfg.digitGap} px</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="40"
+                  bind:value={cfg.digitGap}
+                  oninput={markEdited}
+                  style="--slider-progress: {pct(cfg.digitGap, 0, 40)}"
+                  class="range-slider"
+                />
+              </label>
+
+              <label class="slider-field">
+                <span class="slider-label">Hours Y</span>
+                <span class="slider-val">{cfg.hourY}</span>
+                <input
+                  type="range"
+                  min="16"
+                  max="240"
+                  bind:value={cfg.hourY}
+                  oninput={markEdited}
+                  style="--slider-progress: {pct(cfg.hourY, 16, 240)}"
+                  class="range-slider"
+                />
+              </label>
+
+              <label class="slider-field">
+                <span class="slider-label">Minutes Y</span>
+                <span class="slider-val">{cfg.minY}</span>
+                <input
+                  type="range"
+                  min="140"
+                  max="340"
+                  bind:value={cfg.minY}
+                  oninput={markEdited}
+                  style="--slider-progress: {pct(cfg.minY, 140, 340)}"
+                  class="range-slider"
+                />
+              </label>
+
+              <label class="slider-field">
+                <span class="slider-label">Digit width</span>
+                <span class="slider-val">{cfg.digitW}</span>
+                <input
+                  type="range"
+                  min="64"
+                  max="160"
+                  bind:value={cfg.digitW}
+                  oninput={markEdited}
+                  style="--slider-progress: {pct(cfg.digitW, 64, 160)}"
+                  class="range-slider"
+                />
+              </label>
+
+              <label class="slider-field">
+                <span class="slider-label">Digit height</span>
+                <span class="slider-val">{cfg.digitH}</span>
+                <input
+                  type="range"
+                  min="80"
+                  max="180"
+                  bind:value={cfg.digitH}
+                  oninput={markEdited}
+                  style="--slider-progress: {pct(cfg.digitH, 80, 180)}"
+                  class="range-slider"
+                />
+              </label>
+
+              {#if cfg.mode !== 'digital'}
+                <label class="slider-field">
+                  <span class="slider-label">Weekday Y</span>
+                  <span class="slider-val">{cfg.weekdayY}</span>
+                  <input
+                    type="range"
+                    min="8"
+                    max="400"
+                    bind:value={cfg.weekdayY}
+                    oninput={markEdited}
+                    style="--slider-progress: {pct(cfg.weekdayY, 8, 400)}"
+                    class="range-slider"
+                  />
+                </label>
+                <div class="row" style="align-self: end">
+                  <button
+                    type="button"
+                    class="btn"
+                    style="width: 100%"
+                    aria-pressed={cfg.weekdayFull}
+                    onclick={() => {
+                      cfg.weekdayFull = !cfg.weekdayFull;
+                      markEdited();
+                    }}
+                  >
+                    {cfg.weekdayFull ? 'Day: Full' : 'Day: Short'}
+                  </button>
+                </div>
+              {/if}
+
+              {#if cfg.mode === 'telemetry'}
+                <label class="slider-field">
+                  <span class="slider-label">Steps Y</span>
+                  <span class="slider-val">{cfg.stepsY}</span>
+                  <input
+                    type="range"
+                    min="20"
+                    max="410"
+                    bind:value={cfg.stepsY}
+                    oninput={markEdited}
+                    style="--slider-progress: {pct(cfg.stepsY, 20, 410)}"
+                    class="range-slider"
+                  />
+                </label>
+                <label class="slider-field">
+                  <span class="slider-label">Calories Y</span>
+                  <span class="slider-val">{cfg.calY}</span>
+                  <input
+                    type="range"
+                    min="20"
+                    max="410"
+                    bind:value={cfg.calY}
+                    oninput={markEdited}
+                    style="--slider-progress: {pct(cfg.calY, 20, 410)}"
+                    class="range-slider"
+                  />
+                </label>
+              {/if}
+
+              {#if cfg.mode === 'animated'}
+                <label class="slider-field">
+                  <span class="slider-label">Anim Y</span>
+                  <span class="slider-val">{cfg.animY}</span>
+                  <input
+                    type="range"
+                    min="8"
+                    max="260"
+                    bind:value={cfg.animY}
+                    oninput={markEdited}
+                    style="--slider-progress: {pct(cfg.animY, 8, 260)}"
+                    class="range-slider"
+                  />
+                </label>
+                <label class="slider-field">
+                  <span class="slider-label">Anim size</span>
+                  <span class="slider-val">{cfg.animSize} px</span>
+                  <input
+                    type="range"
+                    min="64"
+                    max="214"
+                    bind:value={cfg.animSize}
+                    oninput={markEdited}
+                    style="--slider-progress: {pct(cfg.animSize, 64, 214)}"
+                    class="range-slider"
+                  />
+                </label>
+              {/if}
+            </div>
+
+            {#if cfg.mode === 'animated'}
+              <div class="row" style="margin-top: 8px">
+                <label class="btn" style="flex: 1">
+                  {cfg.animFrames.length ? `${cfg.animFrames.length} frames loaded` : 'Upload animation PNG frames'}
+                  <input type="file" accept="image/*" multiple onchange={onAnimFramesUpload} class="hidden" />
+                </label>
+                {#if cfg.animFrames.length}
+                  <button type="button" class="btn" onclick={() => { cfg.animFrames = []; markDirty(); }}>Clear</button>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/if}
 
         <!-- Background image -->
         <div class="row">
@@ -1012,12 +1312,10 @@
           {/if}
         </div>
         {#if cfg.bgImage}
-          <div class="slider-group" style="margin-top: 8px">
-            <label class="slider-row">
-              <span class="slider-head">
-                <span class="slider-label">Crop zoom</span>
-                <span class="slider-val">{Math.round((cfg.bgZoom ?? 1) * 100)}%</span>
-              </span>
+          <div class="grid-2" style="margin-top: 8px">
+            <label class="slider-field">
+              <span class="slider-label">Crop zoom</span>
+              <span class="slider-val">{Math.round((cfg.bgZoom ?? 1) * 100)}%</span>
               <input
                 type="range"
                 min="1"
@@ -1029,11 +1327,25 @@
                 class="range-slider"
               />
             </label>
-            <label class="slider-row">
-              <span class="slider-head">
-                <span class="slider-label">Exposure</span>
-                <span class="slider-val">{(cfg.bgExposure ?? 100) - 100 > 0 ? `+${(cfg.bgExposure ?? 100) - 100}%` : `${(cfg.bgExposure ?? 100) - 100}%`}</span>
-              </span>
+
+            <label class="slider-field">
+              <span class="slider-label">Vignette</span>
+              <span class="slider-val">{cfg.bgVignette ?? 0}%</span>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                bind:value={cfg.bgVignette}
+                oninput={markDirty}
+                style="--slider-progress: {pct(cfg.bgVignette ?? 0, 0, 100)}"
+                class="range-slider"
+              />
+            </label>
+
+            <label class="slider-field">
+              <span class="slider-label">Exposure</span>
+              <span class="slider-val">{(cfg.bgExposure ?? 100) - 100 > 0 ? `+${(cfg.bgExposure ?? 100) - 100}%` : `${(cfg.bgExposure ?? 100) - 100}%`}</span>
               <input
                 type="range"
                 min="30"
@@ -1045,27 +1357,25 @@
                 class="range-slider"
               />
             </label>
-            <label class="slider-row">
-              <span class="slider-head">
-                <span class="slider-label">Contrast</span>
-                <span class="slider-val">{cfg.bgContrast ?? 100}%</span>
-              </span>
+
+            <label class="slider-field">
+              <span class="slider-label">Contrast</span>
+              <span class="slider-val">{(cfg.bgContrast ?? 0) > 0 ? `+${cfg.bgContrast}` : `${cfg.bgContrast ?? 0}`}</span>
               <input
                 type="range"
-                min="50"
-                max="200"
+                min="-100"
+                max="100"
                 step="1"
                 bind:value={cfg.bgContrast}
                 oninput={markDirty}
-                style="--slider-progress: {pct(cfg.bgContrast ?? 100, 50, 200)}"
+                style="--slider-progress: {pct(cfg.bgContrast ?? 0, -100, 100)}"
                 class="range-slider"
               />
             </label>
-            <label class="slider-row">
-              <span class="slider-head">
-                <span class="slider-label">Saturation</span>
-                <span class="slider-val">{cfg.bgSaturation ?? 100}%</span>
-              </span>
+
+            <label class="slider-field">
+              <span class="slider-label">Saturation</span>
+              <span class="slider-val">{cfg.bgSaturation ?? 100}%</span>
               <input
                 type="range"
                 min="0"
@@ -1077,11 +1387,10 @@
                 class="range-slider"
               />
             </label>
-            <label class="slider-row">
-              <span class="slider-head">
-                <span class="slider-label">Blur</span>
-                <span class="slider-val">{cfg.bgBlur ?? 0} px</span>
-              </span>
+
+            <label class="slider-field">
+              <span class="slider-label">Blur</span>
+              <span class="slider-val">{cfg.bgBlur ?? 0} px</span>
               <input
                 type="range"
                 min="0"
@@ -1093,10 +1402,10 @@
                 class="range-slider"
               />
             </label>
-            <div class="row" style="align-items: center; justify-content: space-between; margin-top: 4px">
-              <span style="font-size: 11px; opacity: 0.65">Drag preview to pan · scroll to zoom</span>
-              <button type="button" class="btn" onclick={resetBgTransform}>Reset image</button>
-            </div>
+          </div>
+          <div class="row" style="align-items: center; justify-content: space-between; margin-top: 6px">
+            <span style="font-size: 11px; opacity: 0.65">Drag preview to pan · scroll to zoom</span>
+            <button type="button" class="btn" onclick={resetBgTransform}>Reset image</button>
           </div>
         {/if}
       </div>
@@ -1178,6 +1487,8 @@
           Download flasher
         </button>
       </div>
+
+      <p class="dock-req">Flasher requires Python 3.10+ (Windows 10/11; installs bleak if missing).</p>
 
       <div class="grid-2 dock-actions">
         <button type="button" class="btn" disabled={building} onclick={runBuild}>
