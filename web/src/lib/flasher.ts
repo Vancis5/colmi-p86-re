@@ -54,7 +54,9 @@ Usage:
 import argparse
 import asyncio
 import base64
+from datetime import datetime
 import hashlib
+from pathlib import Path
 import struct
 import sys
 
@@ -539,57 +541,93 @@ def load_embedded_face():
     return data, info
 
 
-async def wait_for_exact(inbox, expected: bytes) -> None:
+async def wait_for_exact(inbox, expected: bytes, log: list[str]) -> None:
     while True:
         msg = await asyncio.wait_for(inbox.get(), TIMEOUT)
-        print("RX", msg.hex("-"))
+        log.append(f"RX {msg.hex('-')}")
         if msg == expected:
             return
 
 
-async def upload(write, inbox, data: bytes, delay: float = DELAY, settle: float = 1.0) -> None:
+def _render_progress(sent: int, total: int, width: int = 28) -> None:
+    pct = 100 if total == 0 else int((sent * 100) / total)
+    filled = int((width * sent) / total) if total else width
+    bar = "#" * filled + "-" * (width - filled)
+    sys.stdout.write(f"\\rUploading [{bar}] {pct:3d}% ({sent:,}/{total:,} B)")
+    sys.stdout.flush()
+
+
+def _write_log(log: list[str]) -> Path:
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    path = Path.cwd() / f"p86_flash_{stamp}.log"
+    path.write_text("\\n".join(log) + "\\n", encoding="utf-8")
+    return path
+
+
+async def upload(
+    write,
+    inbox,
+    data: bytes,
+    delay: float = DELAY,
+    settle: float = 1.0,
+    log: list[str] | None = None,
+) -> None:
     """write(uuid, bytes) sends one packet, inbox holds FEE3 notifications."""
+    if log is None:
+        log = []
+
     async def reply() -> bytes:
         while True:
             msg = await asyncio.wait_for(inbox.get(), TIMEOUT)
-            print("RX", msg.hex("-"))
+            log.append(f"RX {msg.hex('-')}")
             if len(msg) >= 5 and msg[:3] == HEAD and msg[4] == CMD:
                 if msg[3] != len(msg) or len(msg) not in (7, 9):
                     raise RuntimeError("malformed 0x74 reply")
                 return msg[5:]
-            print("   (not part of the upload, ignored)")
+            log.append("   (not part of the upload, ignored)")
 
     async def send(uuid: str, packet: bytes) -> None:
         if uuid not in (FEE2, FEE6):
             raise RuntimeError("blocked write")
-        print("TX", uuid[4:8], packet[:16].hex("-"), f"({len(packet)} B)")
+        log.append(f"TX {uuid[4:8]} {packet[:16].hex('-')} ({len(packet)} B)")
         await write(uuid, packet)
 
-    chunks = [data[i:i + CHUNK] for i in range(0, len(data), CHUNK)]
+    total = len(data)
+    sent = 0
+    chunks = [data[i:i + CHUNK] for i in range(0, total, CHUNK)]
+    print("Querying watch (0xBA 0x01)...")
     await send(FEE2, QUERY)
-    await wait_for_exact(inbox, QUERY_REPLY)
-    await send(FEE2, frame(len(data).to_bytes(4, "big")))
+    await wait_for_exact(inbox, QUERY_REPLY, log)
+    await send(FEE2, frame(total.to_bytes(4, "big")))
+    _render_progress(0, total)
     for index, chunk in enumerate(chunks):
         if await reply() != index.to_bytes(2, "big"):
+            print()
             raise RuntimeError(f"expected request for chunk {index}")
         for i in range(0, len(chunk), PACKET):
-            await send(FEE6, chunk[i:i + PACKET])
+            pkt = chunk[i:i + PACKET]
+            await send(FEE6, pkt)
+            sent += len(pkt)
+            _render_progress(sent, total)
             await asyncio.sleep(delay)
     end = await reply()
+    print()
     ours = crc16(data).to_bytes(2, "big")
     if end != b"\\xff\\xff" + ours:
         raise RuntimeError(f"checksum mismatch, watch={end.hex()} ours=ffff{ours.hex()}")
+    print("CRC verified. Activating slot 7...")
     await send(FEE2, frame(bytes(4)))
     for packet in AFTER:
         await asyncio.sleep(settle)
         await send(FEE2, packet)
         settle = min(settle, 0.2)
-    await wait_for_exact(inbox, ACTIVE_REPLY)
+    await wait_for_exact(inbox, ACTIVE_REPLY, log)
+    log.append("WATCH SAYS SLOT 7 IS ACTIVE.")
     print("WATCH SAYS SLOT 7 IS ACTIVE.")
 
 
 async def dry_run(data: bytes) -> None:
-    inbox, got, sent = asyncio.Queue(), bytearray(), []
+    inbox, got, sent, log = asyncio.Queue(), bytearray(), [], []
 
     async def fake_write(uuid: str, packet: bytes) -> None:
         sent.append(packet)
@@ -606,9 +644,9 @@ async def dry_run(data: bytes) -> None:
             elif len(got) % CHUNK == 0:
                 inbox.put_nowait(frame((len(got) // CHUNK).to_bytes(2, "big")))
 
-    await upload(fake_write, inbox, data, delay=0, settle=0)
+    await upload(fake_write, inbox, data, delay=0, settle=0, log=log)
     assert bytes(got) == data
-    print(f"DRY RUN OK: {len(sent)} packets, {len(data)} B. Nothing touched Bluetooth.")
+    print(f"DRY RUN OK: {len(sent)} packets, {len(data)} B ({len(log)} log entries). Nothing touched Bluetooth.")
 
 
 def confirm_flash(info: dict) -> bool:
@@ -666,27 +704,41 @@ async def live(data: bytes) -> None:
 
     print(f"Connecting to {target.name} ({target.address})...")
     inbox = asyncio.Queue()
-    async with BleakClient(target, timeout=20) as client:
-        raw_rev = await client.read_gatt_char(SW_REV_UUID)
-        sw_rev = raw_rev.decode("utf-8", errors="replace").strip("\\x00 \\r\\n\\t")
-        print(f"Software Revision (0x2A28): {sw_rev!r}")
-        if sw_rev != EXPECTED_SW_REV:
-            raise RuntimeError(
-                f"ABORTED: software revision is {sw_rev!r}, expected exactly {EXPECTED_SW_REV!r}. "
-                "Nothing sent to watch."
-            )
-        if hasattr(client._backend, "_acquire_mtu"):  # Linux reports 23 until asked
-            await client._backend._acquire_mtu()
-        if client.mtu_size < PACKET + 3:
-            raise RuntimeError(f"MTU {client.mtu_size} too small, nothing sent")
-        await client.start_notify(FEE3, lambda _, d: inbox.put_nowait(bytes(d)))
+    log: list[str] = [
+        f"Face: {FACE_NAME} ({len(data)} B, sha256={FACE_SHA256})",
+        f"Device: {target.name} ({target.address})",
+    ]
+    try:
+        async with BleakClient(target, timeout=20) as client:
+            raw_rev = await client.read_gatt_char(SW_REV_UUID)
+            sw_rev = raw_rev.decode("utf-8", errors="replace").strip("\\x00 \\r\\n\\t")
+            log.append(f"Software Revision (0x2A28): {sw_rev!r}")
+            print(f"Software Revision (0x2A28): {sw_rev!r}")
+            if sw_rev != EXPECTED_SW_REV:
+                raise RuntimeError(
+                    f"ABORTED: software revision is {sw_rev!r}, expected exactly {EXPECTED_SW_REV!r}. "
+                    "Nothing sent to watch."
+                )
+            if hasattr(client._backend, "_acquire_mtu"):  # Linux reports 23 until asked
+                await client._backend._acquire_mtu()
+            log.append(f"MTU: {client.mtu_size}")
+            if client.mtu_size < PACKET + 3:
+                raise RuntimeError(f"MTU {client.mtu_size} too small, nothing sent")
+            await client.start_notify(FEE3, lambda _, d: inbox.put_nowait(bytes(d)))
 
-        async def write(uuid: str, packet: bytes) -> None:
-            await client.write_gatt_char(uuid, packet, response=False)
+            async def write(uuid: str, packet: bytes) -> None:
+                await client.write_gatt_char(uuid, packet, response=False)
 
-        await upload(write, inbox, data)
-        await asyncio.sleep(2)
-    print("DONE. Check your wrist.")
+            await upload(write, inbox, data, log=log)
+            await asyncio.sleep(2)
+        log.append("DONE.")
+        print("DONE. Check your wrist.")
+    except Exception as exc:
+        log.append(f"ERROR: {exc}")
+        raise
+    finally:
+        log_path = _write_log(log)
+        print(f"Saved log: {log_path}")
 
 
 def pause_before_exit(skip: bool) -> None:

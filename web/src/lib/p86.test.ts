@@ -86,6 +86,8 @@ test('generated Python flasher passes --dry-run and rejects broken twotone_big.b
     fs.writeFileSync(scriptPath, script, 'utf8');
     const out = execFileSync('python3', [scriptPath, '--dry-run'], { encoding: 'utf8' });
     assert.match(out, /GATEKEEPER PASS:/);
+    assert.match(out, /Uploading \[#+\] 100%/);
+    assert.doesNotMatch(out, /^TX fee6 /m);
     assert.match(out, /WATCH SAYS SLOT 7 IS ACTIVE\./);
     assert.match(out, /DRY RUN OK:/);
     assert.match(out, /Nothing touched Bluetooth\./);
