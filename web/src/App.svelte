@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import {
     buildTwoToneFace,
+    clampBgOffsets,
     createBuildCoordinator,
     renderMockFrame,
     SCREEN_H,
@@ -203,6 +204,13 @@
   let cfg = $state<TwoToneConfig>({
     bgColor: '#080808',
     bgImage: null,
+    bgZoom: 1,
+    bgOffsetX: 0,
+    bgOffsetY: 0,
+    bgExposure: 100,
+    bgContrast: 100,
+    bgSaturation: 100,
+    bgBlur: 0,
     fontFamily: '"Unbounded", sans-serif',
     fontWeight: 700,
     fontSize: 136,
@@ -307,6 +315,13 @@
     void [
       cfg.bgColor,
       cfg.bgImage,
+      cfg.bgZoom,
+      cfg.bgOffsetX,
+      cfg.bgOffsetY,
+      cfg.bgExposure,
+      cfg.bgContrast,
+      cfg.bgSaturation,
+      cfg.bgBlur,
       cfg.fontFamily,
       cfg.fontWeight,
       cfg.fontSize,
@@ -346,6 +361,61 @@
     }
   }
 
+  let bgDragging = $state(false);
+  let bgDragStart: { px: number; py: number; ox: number; oy: number } | null = null;
+
+  function setBgTransform(zoom: number, ox: number, oy: number) {
+    const img = cfg.bgImage;
+    if (!img) return;
+    const z = Math.max(1, Math.min(3, zoom));
+    const clamped = clampBgOffsets(img.naturalWidth, img.naturalHeight, SCREEN_W, SCREEN_H, z, ox, oy);
+    cfg.bgZoom = z;
+    cfg.bgOffsetX = clamped.ox;
+    cfg.bgOffsetY = clamped.oy;
+    markDirty();
+  }
+
+  function resetBgTransform() {
+    cfg.bgZoom = 1;
+    cfg.bgOffsetX = 0;
+    cfg.bgOffsetY = 0;
+    cfg.bgExposure = 100;
+    cfg.bgContrast = 100;
+    cfg.bgSaturation = 100;
+    cfg.bgBlur = 0;
+    markDirty();
+  }
+
+  function onBgPointerDown(ev: PointerEvent) {
+    if (!cfg.bgImage) return;
+    (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
+    bgDragging = true;
+    bgDragStart = { px: ev.clientX, py: ev.clientY, ox: cfg.bgOffsetX ?? 0, oy: cfg.bgOffsetY ?? 0 };
+  }
+
+  function onBgPointerMove(ev: PointerEvent) {
+    if (!bgDragging || !bgDragStart || !cfg.bgImage || !canvasEl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const dx = (ev.clientX - bgDragStart.px) * (SCREEN_W / rect.width);
+    const dy = (ev.clientY - bgDragStart.py) * (SCREEN_H / rect.height);
+    setBgTransform(cfg.bgZoom ?? 1, bgDragStart.ox + dx, bgDragStart.oy + dy);
+  }
+
+  function onBgPointerUp(ev: PointerEvent) {
+    if (!bgDragging) return;
+    bgDragging = false;
+    bgDragStart = null;
+    try { (ev.currentTarget as HTMLElement).releasePointerCapture(ev.pointerId); } catch {}
+  }
+
+  function onBgWheel(ev: WheelEvent) {
+    if (!cfg.bgImage) return;
+    ev.preventDefault();
+    const factor = ev.deltaY < 0 ? 1.08 : 1 / 1.08;
+    setBgTransform((cfg.bgZoom ?? 1) * factor, cfg.bgOffsetX ?? 0, cfg.bgOffsetY ?? 0);
+  }
+
   function onBgUpload(ev: Event) {
     const input = ev.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -354,7 +424,7 @@
     const img = new Image();
     img.onload = () => {
       cfg.bgImage = img;
-      markDirty();
+      resetBgTransform();
       URL.revokeObjectURL(url);
     };
     img.src = url;
@@ -636,7 +706,17 @@
     <div class="watch-wrap">
       <div class="strap" aria-hidden="true"></div>
       <div class="watch" role="img" aria-label={`Watch face preview showing ${mockTime.slice(0, 2)}:${mockTime.slice(2)}`}>
-        <canvas bind:this={canvasEl} width={SCREEN_W} height={SCREEN_H}></canvas>
+        <canvas
+          bind:this={canvasEl}
+          width={SCREEN_W}
+          height={SCREEN_H}
+          style={cfg.bgImage ? `cursor: ${bgDragging ? 'grabbing' : 'grab'}; touch-action: none` : undefined}
+          onpointerdown={onBgPointerDown}
+          onpointermove={onBgPointerMove}
+          onpointerup={onBgPointerUp}
+          onpointercancel={onBgPointerUp}
+          onwheel={onBgWheel}
+        ></canvas>
       </div>
     </div>
 
@@ -928,9 +1008,97 @@
             <input type="file" accept="image/*" onchange={onBgUpload} class="hidden" />
           </label>
           {#if cfg.bgImage}
-            <button type="button" class="btn" onclick={() => { cfg.bgImage = null; markDirty(); }}>Clear</button>
+            <button type="button" class="btn" onclick={() => { cfg.bgImage = null; resetBgTransform(); }}>Clear</button>
           {/if}
         </div>
+        {#if cfg.bgImage}
+          <div class="slider-group" style="margin-top: 8px">
+            <label class="slider-row">
+              <span class="slider-head">
+                <span class="slider-label">Crop zoom</span>
+                <span class="slider-val">{Math.round((cfg.bgZoom ?? 1) * 100)}%</span>
+              </span>
+              <input
+                type="range"
+                min="1"
+                max="3"
+                step="0.01"
+                value={cfg.bgZoom ?? 1}
+                oninput={(e) => setBgTransform(Number((e.currentTarget as HTMLInputElement).value), cfg.bgOffsetX ?? 0, cfg.bgOffsetY ?? 0)}
+                style="--slider-progress: {pct(cfg.bgZoom ?? 1, 1, 3)}"
+                class="range-slider"
+              />
+            </label>
+            <label class="slider-row">
+              <span class="slider-head">
+                <span class="slider-label">Exposure</span>
+                <span class="slider-val">{(cfg.bgExposure ?? 100) - 100 > 0 ? `+${(cfg.bgExposure ?? 100) - 100}%` : `${(cfg.bgExposure ?? 100) - 100}%`}</span>
+              </span>
+              <input
+                type="range"
+                min="30"
+                max="170"
+                step="1"
+                bind:value={cfg.bgExposure}
+                oninput={markDirty}
+                style="--slider-progress: {pct(cfg.bgExposure ?? 100, 30, 170)}"
+                class="range-slider"
+              />
+            </label>
+            <label class="slider-row">
+              <span class="slider-head">
+                <span class="slider-label">Contrast</span>
+                <span class="slider-val">{cfg.bgContrast ?? 100}%</span>
+              </span>
+              <input
+                type="range"
+                min="50"
+                max="200"
+                step="1"
+                bind:value={cfg.bgContrast}
+                oninput={markDirty}
+                style="--slider-progress: {pct(cfg.bgContrast ?? 100, 50, 200)}"
+                class="range-slider"
+              />
+            </label>
+            <label class="slider-row">
+              <span class="slider-head">
+                <span class="slider-label">Saturation</span>
+                <span class="slider-val">{cfg.bgSaturation ?? 100}%</span>
+              </span>
+              <input
+                type="range"
+                min="0"
+                max="200"
+                step="1"
+                bind:value={cfg.bgSaturation}
+                oninput={markDirty}
+                style="--slider-progress: {pct(cfg.bgSaturation ?? 100, 0, 200)}"
+                class="range-slider"
+              />
+            </label>
+            <label class="slider-row">
+              <span class="slider-head">
+                <span class="slider-label">Blur</span>
+                <span class="slider-val">{cfg.bgBlur ?? 0} px</span>
+              </span>
+              <input
+                type="range"
+                min="0"
+                max="12"
+                step="0.5"
+                bind:value={cfg.bgBlur}
+                oninput={markDirty}
+                style="--slider-progress: {pct(cfg.bgBlur ?? 0, 0, 12)}"
+                class="range-slider"
+              />
+            </label>
+            <div class="row" style="align-items: center; justify-content: space-between; margin-top: 4px">
+              <span style="font-size: 11px; opacity: 0.65">Drag preview to pan · scroll to zoom</span>
+              <button type="button" class="btn" onclick={resetBgTransform}>Reset image</button>
+            </div>
+          </div>
+        {/if}
       </div>
 
       <i class="thumb" aria-hidden="true"></i>
