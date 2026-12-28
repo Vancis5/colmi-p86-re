@@ -26,6 +26,7 @@ BLOCKED = frozenset({
 # Add a hash by hand, only after checking the preview of that exact build.
 ALLOWED = frozenset({
     "7e14f03d0e92e227bc21fc2fb15bdb20d319f90a51f36f0f88b2c8030a7f802b",  # store_face_0.bin (official)
+    "92bfd65353db8ed402a64be967e553e6d9521bf03adcd8c33b32af1983009ddd",  # minimal_face_bg_test.bin (user-approved test)
 })
 DELAY, TIMEOUT = 0.018, 10.0
 HEAD = bytes.fromhex("feea20")

@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import shutil
 import struct
+import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 V23_TRAILER = b"\x04\x00\x80\x00\x01\x00\x00\x00"
@@ -90,6 +93,164 @@ def rgba_to_raw(rgba_rows: list[list[tuple[int, int, int, int]]]) -> list[list[b
             r_out.append(bytes((a, (v >> 8) & 0xFF, v & 0xFF)))
         out.append(r_out)
     return out
+
+
+def raw_to_rgba(raw_rows: list[list[bytes]]) -> list[list[tuple[int, int, int, int]]]:
+    """Convert 3-byte ARGB8565 pixels back to (r, g, b, a) 8-bit tuples."""
+    out = []
+    for row in raw_rows:
+        r_out = []
+        for px in row:
+            a, v = px[0], (px[1] << 8) | px[2]
+            r_out.append(((v >> 11) * 255 // 31, ((v >> 5) & 63) * 255 // 63, (v & 31) * 255 // 31, a))
+        out.append(r_out)
+    return out
+
+
+def _bytes_to_rgba_rows(raw: bytes, w: int, h: int, opaque: bool = True) -> list[list[tuple[int, int, int, int]]]:
+    if len(raw) != w * h * 4:
+        raise RuntimeError(f"decoded RGBA size mismatch: got {len(raw)}, expected {w * h * 4}")
+    rows = []
+    stride = w * 4
+    for y in range(h):
+        base = y * stride
+        if opaque:
+            rows.append([(raw[base + x * 4], raw[base + x * 4 + 1], raw[base + x * 4 + 2], 255) for x in range(w)])
+        else:
+            rows.append([(raw[base + x * 4], raw[base + x * 4 + 1], raw[base + x * 4 + 2], raw[base + x * 4 + 3]) for x in range(w)])
+    return rows
+
+
+def load_image_cover_rgba(img_path: Path, w: int, h: int) -> list[list[tuple[int, int, int, int]]]:
+    """Load any PNG/JPG image and center-crop to fill w x h (opaque RGBA)."""
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(img_path) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            im = ImageOps.fit(im, (w, h), method=Image.LANCZOS, centering=(0.5, 0.5))
+            return _bytes_to_rgba_rows(im.convert("RGBA").tobytes(), w, h, opaque=True)
+    except ImportError:
+        pass
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("Need either Pillow (PIL) or ffmpeg installed to decode PNG/JPG backgrounds")
+    vf = f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},format=rgba"
+    proc = subprocess.run(
+        [ffmpeg, "-v", "error", "-i", str(img_path), "-vf", vf, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"],
+        capture_output=True,
+        check=True,
+    )
+    return _bytes_to_rgba_rows(proc.stdout, w, h, opaque=True)
+
+
+def resize_rgba_rows(rows: list[list[tuple[int, int, int, int]]], dst_w: int, dst_h: int) -> list[list[tuple[int, int, int, int]]]:
+    """Resize an RGBA pixel grid to dst_w x dst_h with Lanczos (Pillow or ffmpeg)."""
+    src_h, src_w = len(rows), len(rows[0])
+    flat = bytes(c for row in rows for px in row for c in px)
+    try:
+        from PIL import Image
+        im = Image.frombytes("RGBA", (src_w, src_h), flat).resize((dst_w, dst_h), Image.LANCZOS)
+        return _bytes_to_rgba_rows(im.tobytes(), dst_w, dst_h, opaque=True)
+    except ImportError:
+        pass
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        # Pure-Python nearest/box fallback if neither PIL nor ffmpeg exists
+        out = []
+        for y in range(dst_h):
+            sy = y * src_h // dst_h
+            out.append([rows[sy][x * src_w // dst_w][:3] + (255,) for x in range(dst_w)])
+        return out
+    proc = subprocess.run(
+        [
+            ffmpeg, "-v", "error",
+            "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{src_w}x{src_h}", "-i", "-",
+            "-vf", f"scale={dst_w}:{dst_h}:flags=lanczos,format=rgba",
+            "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-",
+        ],
+        input=flat,
+        capture_output=True,
+        check=True,
+    )
+    return _bytes_to_rgba_rows(proc.stdout, dst_w, dst_h, opaque=True)
+
+
+def composite_rgba(canvas: list[list[tuple[int, int, int, int]]], sprite: list[list[tuple[int, int, int, int]]], ox: int, oy: int) -> None:
+    """Alpha-composite sprite onto canvas in-place, preserving transparent digit edges."""
+    ch, cw = len(canvas), len(canvas[0])
+    for y, row in enumerate(sprite):
+        ty = oy + y
+        if 0 <= ty < ch:
+            dst_row = canvas[ty]
+            for x, (sr, sg, sb, sa) in enumerate(row):
+                tx = ox + x
+                if 0 <= tx < cw and sa:
+                    if sa == 255:
+                        dst_row[tx] = (sr, sg, sb, 255)
+                    else:
+                        dr, dg, db, _ = dst_row[tx]
+                        inv = 255 - sa
+                        dst_row[tx] = (
+                            (sr * sa + dr * inv) // 255,
+                            (sg * sa + dg * inv) // 255,
+                            (sb * sa + db * inv) // 255,
+                            255,
+                        )
+
+
+def write_png(rows: list[list[tuple[int, int, int, int]]], path: Path) -> None:
+    """Write RGBA rows to a PNG file (pure stdlib)."""
+    h, w = len(rows), len(rows[0])
+    raw = bytearray()
+    for row in rows:
+        raw.append(0)
+        for r, g, b, a in row:
+            raw.extend((r, g, b, a))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b""))
+
+
+def set_background(spec: dict, bg_path: Path, sample_time: tuple[int, int, int, int] = (1, 0, 0, 9)) -> list[list[tuple[int, int, int, int]]]:
+    """Replace the 0x00 background layer with a center-cropped 368x448 PNG/JPG and regenerate the 200x243 thumbnail.
+
+    Keeps all digit/widget sprites (and their transparent alpha edges) intact.
+    Returns the composited 368x448 RGBA preview frame.
+    """
+    bg_sid = spec["bg"]["sprite"]
+    bg_w, bg_h = spec["sprites"][bg_sid]["w"], spec["sprites"][bg_sid]["h"]
+    bg_rgba = load_image_cover_rgba(bg_path, bg_w, bg_h)
+    spec["sprites"][bg_sid]["rows"] = rgba_to_raw(bg_rgba)
+
+    # Clear cached per-sprite alignment gaps & EOF pad so compile_face recomputes clean 4-byte alignment
+    for s in spec["sprites"]:
+        s.pop("gap", None)
+    spec["preview"].pop("eof_pad", None)
+
+    # Render composited preview (background + active widgets with transparent edges)
+    canvas = [row[:] for row in bg_rgba]
+    gid_map = {gid: ds for gid, ds in spec["groups"]}
+    for w in spec["widgets"]:
+        wt = w["type"]
+        if wt == 0x00:
+            composite_rgba(canvas, raw_to_rgba(spec["sprites"][w["sprite"]]["rows"]), w["x"], w["y"])
+        elif wt == 0x02:
+            for idx, digit in enumerate(sample_time):
+                gid = w["groups"][idx]
+                if gid in gid_map:
+                    sid = gid_map[gid][digit]
+                    composite_rgba(canvas, raw_to_rgba(spec["sprites"][sid]["rows"]), w["xy"][idx * 2], w["xy"][idx * 2 + 1])
+
+    prev_w, prev_h = spec["preview"]["w"], spec["preview"]["h"]
+    thumb_rgba = resize_rgba_rows(canvas, prev_w, prev_h)
+    spec["preview"]["rows"] = rgba_to_raw(thumb_rgba)
+    return canvas
 
 
 def decompile_face(b: bytes) -> dict:
@@ -450,9 +611,38 @@ def compile_face(spec: dict) -> bytes:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="P86 0x74 watch-face compiler & SHA-256 round-trip verifier")
+    ap = argparse.ArgumentParser(description="P86 0x74 watch-face compiler, background swapper & SHA-256 round-trip verifier")
     ap.add_argument("--roundtrip", nargs="+", metavar="BIN", help="Decompile and recompile from raw pixels, asserting exact SHA-256")
+    ap.add_argument("--base", type=Path, help="Base verified 0x74 .bin face (e.g. faces/minimal_face_fixed.bin)")
+    ap.add_argument("--bg", type=Path, help="PNG/JPG background image (center-cropped to fill 368x448)")
+    ap.add_argument("--out", type=Path, help="Output .bin path when using --base + --bg")
+    ap.add_argument("--preview", type=Path, help="Optional composited 368x448 preview PNG output path")
+    ap.add_argument("--time", default="1009", help="4-digit preview/thumbnail time (default: 1009)")
     args = ap.parse_args()
+
+    if args.base or args.bg:
+        if not (args.base and args.bg and args.out):
+            ap.error("--base, --bg, and --out are all required together")
+        if len(args.time) != 4 or not args.time.isdigit():
+            ap.error("--time must be 4 digits, e.g. 1009 or 1234")
+        orig = args.base.read_bytes()
+        spec = decompile_face(orig)
+        sample_time = tuple(int(c) for c in args.time)
+        canvas = set_background(spec, args.bg, sample_time=sample_time)
+        out_bytes = compile_face(spec)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_bytes(out_bytes)
+        if args.preview:
+            write_png(canvas, args.preview)
+        delta = len(out_bytes) - len(orig)
+        print(
+            f"Wrote {args.out} ({len(out_bytes):,} B vs {args.base.name} {len(orig):,} B, "
+            f"delta {delta:+,} B) sha256={hashlib.sha256(out_bytes).hexdigest()}"
+        )
+        if args.preview:
+            print(f"Preview {args.preview} ({len(canvas[0])}x{len(canvas)})")
+        return
+
     if not args.roundtrip:
         ap.print_help()
         sys.exit(2)
