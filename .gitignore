@@ -21,6 +21,10 @@ __pycache__/
 *.pyo
 .venv/
 
+# Web app
+web/node_modules/
+web/dist/
+
 # OS / WSL metadata
 *:Zone.Identifier
 .DS_Store
