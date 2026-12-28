@@ -75,6 +75,86 @@
 
   const FONT_GROUPS = [...new Set(GOOGLE_FONTS.map((f) => f.group))];
   const loadedFonts = new Set<string>();
+  const pendingFonts = new Map<string, Promise<void>>();
+
+  function ensureGoogleFont(font: GoogleFont): Promise<void> {
+    const key = `${font.name}:${font.weight}`;
+    if (loadedFonts.has(key)) return Promise.resolve();
+    const existing = pendingFonts.get(key);
+    if (existing) return existing;
+
+    const p = (async () => {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      const familyParam = encodeURIComponent(font.name).replace(/%20/g, '+');
+      link.href = `https://fonts.googleapis.com/css2?family=${familyParam}:wght@${font.weight}&display=swap`;
+      document.head.appendChild(link);
+      await new Promise<void>((resolve) => {
+        link.addEventListener('load', () => resolve(), { once: true });
+        link.addEventListener('error', () => resolve(), { once: true });
+      });
+      try {
+        await document.fonts.load(`${font.weight} 20px "${font.name}"`, font.name);
+      } catch {
+        // Ignore offline/font load errors.
+      }
+      loadedFonts.add(key);
+      pendingFonts.delete(key);
+    })();
+
+    pendingFonts.set(key, p);
+    return p;
+  }
+
+  // Lazy-load dropdown fonts as they scroll into view
+  let fontObserver: IntersectionObserver | null = null;
+  function setupFontObserver(sc: HTMLElement) {
+    fontObserver?.disconnect();
+    fontObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const name = (entry.target as HTMLElement).dataset.font;
+          if (!name) continue;
+          const font = GOOGLE_FONTS.find((f) => f.name === name);
+          if (font) ensureGoogleFont(font);
+          fontObserver?.unobserve(entry.target);
+        }
+      },
+      { root: sc, rootMargin: '140px 0px' }
+    );
+    sc.querySelectorAll<HTMLElement>('[data-font]').forEach((el) => {
+      fontObserver?.observe(el);
+    });
+    return () => {
+      fontObserver?.disconnect();
+      fontObserver = null;
+    };
+  }
+
+  function normalizeHex(raw: string): string | null {
+    const clean = raw.trim().replace(/^#/, '');
+    if (/^[0-9a-f]{3}$/i.test(clean)) {
+      return `#${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`.toLowerCase();
+    }
+    if (/^[0-9a-f]{6}$/i.test(clean)) {
+      return `#${clean.toLowerCase()}`;
+    }
+    return null;
+  }
+
+  function onHexInput(key: 'hourColor' | 'minColor' | 'bgColor', e: Event) {
+    const v = normalizeHex((e.currentTarget as HTMLInputElement).value);
+    if (v) {
+      cfg[key] = v;
+      activePreset = null;
+    }
+  }
+
+  function onHexBlur(key: 'hourColor' | 'minColor' | 'bgColor', e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    input.value = cfg[key];
+  }
 
   const PRESETS: Record<string, Partial<TwoToneConfig>> = {
     'Two-Tone Minimal': {
@@ -191,19 +271,7 @@
     customFontLabel = null;
     activePreset = null;
     fontLoading = true;
-    const key = `${font.name}:${font.weight}`;
-    if (!loadedFonts.has(key)) {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      const familyParam = encodeURIComponent(font.name).replace(/%20/g, '+');
-      link.href = `https://fonts.googleapis.com/css2?family=${familyParam}:wght@${font.weight}&display=swap`;
-      document.head.appendChild(link);
-      await new Promise<void>((resolve) => {
-        link.addEventListener('load', () => resolve(), { once: true });
-        link.addEventListener('error', () => resolve(), { once: true });
-      });
-      loadedFonts.add(key);
-    }
+    await ensureGoogleFont(font);
     try {
       await document.fonts.load(`${font.weight} 120px "${font.name}"`, '0123456789');
     } catch {
@@ -352,16 +420,16 @@
     if (!g) return;
     g.setTransform(d, 0, 0, d, 0, 0);
     g.clearRect(0, 0, w, h);
-    g.globalAlpha = 0.22;
+    g.globalAlpha = 0.4;
     const R = 250;
-    const S = 1.5;
+    const S = 1.75;
     for (let y = 14; y < h; y += 28) {
       for (let x = 14; x < w; x += 28) {
         let t = Math.max(0, 1 - Math.hypot(x - dotX, y - dotY) / R);
         t = t * t * (3 - 2 * t) * dotK;
-        g.fillStyle = `rgb(${Math.round(82 + 72 * t)},${Math.round(96 + 78 * t)},${Math.round(118 + 90 * t)})`;
+        g.fillStyle = `rgb(${Math.round(104 + 92 * t)},${Math.round(122 + 92 * t)},${Math.round(150 + 96 * t)})`;
         g.beginPath();
-        g.arc(x, y, 1.6 * (1 + S * t), 0, Math.PI * 2);
+        g.arc(x, y, 1.9 * (1 + S * t), 0, Math.PI * 2);
         g.fill();
       }
     }
@@ -474,19 +542,18 @@
   });
 </script>
 
-<main class="app">
-  <!-- Left interactive stage -->
-  <section
-    class="stage"
-    onpointermove={onStagePointerMove}
-    onpointerleave={onStagePointerLeave}
-    aria-label="Watch face preview stage"
-  >
-    <canvas bind:this={dotsEl} class="dots" aria-hidden="true"></canvas>
+<main
+  class="app"
+  onpointermove={onStagePointerMove}
+  onpointerleave={onStagePointerLeave}
+>
+  <canvas bind:this={dotsEl} class="dots" aria-hidden="true"></canvas>
 
+  <!-- Left interactive stage -->
+  <section class="stage" aria-label="Watch face preview stage">
     <header class="stage-header">
-      <h1>Colmi P86 Face Studio</h1>
-      <span class="stage-meta">368×448, Web Bluetooth</span>
+      <h1>Colmi Studio</h1>
+      <span class="stage-meta">P86 · 368×448, Web Bluetooth</span>
     </header>
 
     <div class="watch-wrap">
@@ -535,44 +602,74 @@
         <div class="section-group">
           <h2>Colors</h2>
           <div class="colors-row">
-            <label class="color-item">
+            <div class="color-item">
               <input
                 type="color"
+                aria-label="Pick Hours color"
                 bind:value={cfg.hourColor}
                 oninput={markEdited}
                 class="swatch-input"
               />
               <span class="color-meta">
                 <span class="color-label">Hours</span>
-                <span class="color-hex">{cfg.hourColor}</span>
+                <input
+                  type="text"
+                  class="color-hex-input"
+                  aria-label="Hours hex color"
+                  value={cfg.hourColor}
+                  oninput={(e) => onHexInput('hourColor', e)}
+                  onblur={(e) => onHexBlur('hourColor', e)}
+                  spellcheck="false"
+                  maxlength="7"
+                />
               </span>
-            </label>
+            </div>
 
-            <label class="color-item">
+            <div class="color-item">
               <input
                 type="color"
+                aria-label="Pick Minutes color"
                 bind:value={cfg.minColor}
                 oninput={markEdited}
                 class="swatch-input"
               />
               <span class="color-meta">
                 <span class="color-label">Minutes</span>
-                <span class="color-hex">{cfg.minColor}</span>
+                <input
+                  type="text"
+                  class="color-hex-input"
+                  aria-label="Minutes hex color"
+                  value={cfg.minColor}
+                  oninput={(e) => onHexInput('minColor', e)}
+                  onblur={(e) => onHexBlur('minColor', e)}
+                  spellcheck="false"
+                  maxlength="7"
+                />
               </span>
-            </label>
+            </div>
 
-            <label class="color-item">
+            <div class="color-item">
               <input
                 type="color"
+                aria-label="Pick Background color"
                 bind:value={cfg.bgColor}
                 oninput={markEdited}
                 class="swatch-input"
               />
               <span class="color-meta">
                 <span class="color-label">Background</span>
-                <span class="color-hex">{cfg.bgColor}</span>
+                <input
+                  type="text"
+                  class="color-hex-input"
+                  aria-label="Background hex color"
+                  value={cfg.bgColor}
+                  oninput={(e) => onHexInput('bgColor', e)}
+                  onblur={(e) => onHexBlur('bgColor', e)}
+                  spellcheck="false"
+                  maxlength="7"
+                />
               </span>
-            </label>
+            </div>
           </div>
         </div>
 
@@ -612,17 +709,20 @@
 
               {#if fontMenuOpen}
                 <div class="ov menu" {@attach overlayScroll} role="listbox" aria-label="Google Fonts">
-                  <div class="sc">
+                  <div class="sc" {@attach setupFontObserver}>
                     {#each FONT_GROUPS as group}
                       <div class="menu-group">{group}</div>
                       {#each GOOGLE_FONTS.filter((f) => f.group === group) as font}
                         <button
                           type="button"
                           class="menu-opt"
+                          data-font={font.name}
                           aria-pressed={selectedFont === font.name}
                           onclick={() => selectGoogleFont(font.name)}
                         >
-                          <span>{font.name}</span>
+                          <span style="font-family: '{font.name}', sans-serif; font-weight: {font.weight}">
+                            {font.name}
+                          </span>
                           {#if selectedFont === font.name}
                             <svg
                               width="15"
