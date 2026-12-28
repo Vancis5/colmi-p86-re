@@ -255,7 +255,8 @@ CRPJieliSupportWatchFaceInfo{watchFaceMaxSize=1572864, supportTypeList=[141]}
 CRPJieliWatchFaceInfo{apiVersion=53, feature=3}
 ```
 - **Template ID (`tpls`):** `141` (exact P86 `368×448` / `200×243` preview lineup).
-- **Slot 7 max size:** `1,572,864 B` (`1.5 MB`). `tools/verify_face.py` keeps a conservative `MAX_SLOT7_BYTES = 400_000`.
+- **Slot 7 max size:** `1,572,864 B` (`1.5 MB`), now enforced in `tools/verify_face.py` (`MAX_SLOT7_BYTES = 1_572_864`).
+- **Empirical proven-safe envelope (54/54 official P86 faces passing):** max size `567,764 B` (`Neon Sprint`), max digit groups `10` (`store_face_1.bin`), max unique sprites `133` (`store_face_1.bin`).
 - **OTA check:** `GET https://api.moyoung.com/v2/upgrade/{factory,beta}?app_version=1.0.2&version=MOY-8H92-2.0.2&mac=<MAC>` both return `{"code":300012,"message":"Currently the latest version"}` (no public OTA image exposed).
 
 ### Public MoYoung Watch Face Store API (`w35` Retrofit interface)
@@ -280,7 +281,8 @@ rlen = packed >> 5                       # 11-bit compressed row length
 Header `16 B` (`<HHIHHHH`): `ver, reserved=0xFFFF, prev_off, prev_w=200, prev_h=243, elem_off, elem_len`.
 - **Digit font groups:** `01 01 <gid>` + `10 × <IHH (off, w, h)>` (`83 B` each), ended by `00 00`. Optional `00 02 00 00` prefix observed before groups on `ver=0x001A`.
 - **Pure analog (`0` digit groups):** `elem_off=0x00`, `elem_len=0x10`; stream starts directly at `0x10` (`01 00` bg for `0x000A`, or `01 23 <u32> 01 00 01 00` container header + `01 00` bg for `0x0023`).
-- **`ver=0x0023` container:** wraps the stream with `01 23 <u32> 01 00 01 00` before `01 00` bg, and ends with `04 00 80 00 01 00 00 00` (a `1×1` transparent RLE dummy sprite).
+- **`ver=0x0023` container:** wraps the stream with `01 23 <u32> 01 00 01 00` before `01 00` bg, and ends with `04 00 80 00 01 00 00 00` (a `1×1` transparent RLE dummy sprite). Confirmed across all 35+ `tpls=141` faces: **`u32 = prev_off - bg_off`** (total sprite-data block byte length; legacy `store_face_0.bin` uses `bg_off - 8`).
+- **Counter alignment enum (`flag` byte on `0x06`, `0x07`, `0x08`, `0x09`, `0x15`, `0x1C`):** `0` = left-aligned, `1` = right-aligned, `2` = center-aligned.
 
 | Marker | Payload | Meaning |
 |---|---|---|
@@ -288,30 +290,25 @@ Header `16 B` (`<HHIHHHH`): `ver, reserved=0xFFFF, prev_off, prev_w=200, prev_h=
 | `01 01` | `81 B` | Digit font group (`gid` + `10 × (off, w, h)`) |
 | `01 02` | `32 B` | 4-digit clock (`[g_h1, g_h2, g_m1, g_m2]` + `4×(x,y)` + `12` zero bytes) |
 | `01 04` | `61 B` | 7-day weekday sprites (`flag, x, y` + `7×(off, w, h)`) |
-| `01 06` / `01 07` | `24 B` | HR / Steps counter (`gid, flag, x, y` + `18` zero bytes) |
-| `01 08` | `40 B` | Distance counter + dot sprite (`gid, flag, x, y` + `24` zeros + `(off, w, h)` + `2` zeros) |
-| `01 09` | `15 B` | Calories counter (`gid, flag, x, y` + `9` zero bytes) |
+| `01 06` / `01 07` | `24 B` | HR / Steps counter (`gid, align, x, y` + `18` zero bytes) |
+| `01 08` | `40 B` | Distance counter + dot sprite (`gid, align, x, y` + `24` zeros + `(off, w, h)` + `2` zeros) |
+| `01 09` | `15 B` | Calories counter (`gid, align, x, y` + `9` zero bytes) |
 | `01 0A` | `17 B` | Analog clock hand (`hand_id 0/1/2, x, y, off, w, h, piv_x, piv_y`; `0xFFFF,0xFFFF` = default center, `(184,224)` = P86 center) |
 | `01 0D` / `01 0F` / `01 18` | `10 B` | 2-digit Month / Day / Seconds (`g1, g2, x1, y1, x2, y2`) |
+| `01 0E` | `196 B` | 12-month name sprites (`x, y` + `12×(off, w, h)` + `12` alt/zero slots) |
+| `01 11` | `25 B` | AM/PM 2-state sprites (`flag, x1, y1, x2, y2` + `2×(off, w, h)`) |
 | `01 12` | `6+N*8 B` | Battery icon states (`unk, count, x, y` + `N×(off, w, h)`) |
-| `01 15` | `6 B` | Battery % counter (`gid, flag, x, y`) |
+| `01 15` | `6 B` | Battery % counter (`gid, align, x, y`) |
 | `01 1A` | `6+N*8 B` | Frame animation (`unk, count, x, y` + `N×(off, w, h)`) |
 | `01 1B` | `5+N*8 B` | Weather icon states (`count, x, y` + `N×(off, w, h)`) |
-| `01 1C` | `6+(N+1)*8 B` | Temp symbols (`-`, `°C`, `°F`) |
+| `01 1C` | `30 B` | Temp counter + 3 fixed symbols `-`, `°C`, `°F` (`gid, align, x, y` + `3×(off, w, h)`) |
+| `01 1E` | `10 B` | Interactive/region rect (`x, y, w, h, flag`) |
 | `01 1F` | `20 B` | 2-state status/BT icon (`x, y` + `2×(off, w, h)`) |
 | `01 23` | `8 B` | Separator/unit sprite (`off, w, h`) |
 
-### Gatekeeper Verification Status (`tools/verify_face.py` @ `69c1c23`)
-- **PASS** across all 8 mapped P86 versions (`0x0002`, `0x0004`, `0x0007`, `0x0009`, `0x000A`, `0x000D`, `0x001A`, `0x0023`), including:
-  - `faces/store_face_0.bin` (`0x0023`, 4 groups, 63 sprites) & `faces/store_face_1.bin` (`0x0023`, 10 groups, 133 sprites)
-  - `faces/minimal_face_fixed.bin` (`0x0023`, 4 groups, 53 sprites) & `faces/twotone_face_4.bin` (`0x0002`, 2 groups, 21 sprites)
-  - `typography_p86_11777.bin` (`0x000A`, pure analog, 0 groups, 6 sprites)
-  - `tpls=141`: `t7_id29922.bin` (Plain Chronograph, pivot `(184,224)`), `t7_id25823.bin` (Elegant Tempo, pure-analog `0x0023`), `t6_id28974.bin` (Green Ring Race), `t6_id27603.bin` (Orange Pulse)
-  - `new_id11772.bin` (Forest bird, 21-bit RLE offsets > 64 KB)
-  - `tpl7_id1412.bin` (Dessert party, `0x001A` animation + `00-02-00-00` prefix)
+### Gatekeeper Verification Status (`tools/verify_face.py`)
+- **54/54 official P86 faces PASS (0 rejected)** across all 8 mapped P86 versions (`0x0002`, `0x0004`, `0x0007`, `0x0009`, `0x000A`, `0x000D`, `0x001A`, `0x0023`), including all 35 diverse `tpls=141` faces across all 8 store tags, `store_face_0/1`, `minimal_face_fixed`, `twotone_face_4`, `typography_p86_11777`, `new_id11772` (21-bit RLE > 64 KB), and `tpl7_id1412` (`0x001A` animation).
 - **REJECTED:** `archive/twotone_big.bin` (`background and g0[0] share offset 0xec`).
 
 ### Remaining Unknowns
-- Exact meaning of the `u32` right after `01 23` in `ver=0x0023` container headers (e.g. `0x2e8` in `store_face_0`, `0x47a4c` in `store_face_1`).
-- Exact semantics of the `00-02-00-00` prefix on `ver=0x001A` animations and counter alignment/flag bytes.
-- Firmware runtime RAM/dimension limits beyond observed official faces.
+- Exact semantics of the `00-02-00-00` 4-byte prefix on `ver=0x001A` animations (only 1 sample observed so far).

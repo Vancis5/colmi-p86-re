@@ -18,7 +18,7 @@ import zlib
 from pathlib import Path
 
 SUPPORTED_VERSIONS = frozenset({0x0002, 0x0004, 0x0007, 0x0009, 0x000A, 0x000D, 0x001A, 0x0023})
-MAX_SLOT7_BYTES = 400_000  # conservative ceiling (largest captured store face: 335,868 B)
+MAX_SLOT7_BYTES = 1_572_864  # exact watchFaceMaxSize (1.5 MB) reported by P86 over BLE
 CHUNK_SIZE = 10240
 
 
@@ -146,6 +146,7 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
         assets.setdefault(aoff, (aw, ah, label))
 
     seen_types: set[int] = set()
+    v23_u32: int | None = None
     if elem_off == 0x00:
         # Pure analog face (0 digit groups): widget stream starts at 0x10
         pos = 0x10
@@ -153,6 +154,7 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
         if ver == 0x0023:
             if b[pos : pos + 2] != b"\x01\x23" or b[pos + 6 : pos + 12] != b"\x01\x00\x01\x00\x01\x00":
                 raise ValueError(f"invalid pure-analog v0x0023 container header at 0x{pos:x}: {b[pos:pos+12].hex('-')}")
+            v23_u32 = struct.unpack_from("<I", b, pos + 2)[0]
             seen_types.add(0x23)
             pos += 10  # skip 01-23 <u32> 01-00 01-00; now at 01-00 bg marker
     else:
@@ -179,6 +181,7 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
         if ver == 0x0023:
             if b[pos : pos + 4] != b"\x00\x00\x01\x23" or b[pos + 8 : pos + 14] != b"\x01\x00\x01\x00\x01\x00":
                 raise ValueError(f"invalid v0x0023 container header at 0x{pos:x}: {b[pos:pos+18].hex('-')}")
+            v23_u32 = struct.unpack_from("<I", b, pos + 4)[0]
             seen_types.add(0x23)
             pos += 12  # skip 00-00 + 01-23 <u32> 01-00 01-00; now at 01-00 bg marker
         else:
@@ -200,6 +203,9 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
     data_start = bg_off
 
     V23_TRAILER = b"\x04\x00\x80\x00\x01\x00\x00\x00"
+    if ver == 0x0023 and v23_u32 is not None:
+        if v23_u32 not in (prev_off - bg_off, bg_off - 8):
+            raise ValueError(f"v0x0023 container u32=0x{v23_u32:x} != prev_off-bg_off (0x{prev_off-bg_off:x}) or bg_off-8 (0x{bg_off-8:x})")
     while pos < bg_off:
         rem = b[pos:bg_off]
         if all(x == 0 for x in rem):
@@ -253,34 +259,34 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
                 days.append((aoff, aw, ah))
             widgets.append(("weekday_04", wx, wy, days))
             pos += 61
-        elif wtype in (0x06, 0x07):  # HR / Steps counter (24 B)
+        elif wtype in (0x06, 0x07):  # HR / Steps counter (24 B; flag: 0=left, 1=right, 2=center)
             if pos + 24 > bg_off:
                 raise ValueError(f"truncated counter_0x{wtype:02x} at 0x{pos:x}")
-            gid, _fl, cx, cy = struct.unpack_from("<BBHH", b, pos)
-            if gid >= n_groups or cx >= 368 or cy >= 448:
-                raise ValueError(f"counter_0x{wtype:02x} invalid gid={gid} or pos=({cx},{cy})")
+            gid, fl, cx, cy = struct.unpack_from("<BBHH", b, pos)
+            if gid >= n_groups or fl not in (0, 1, 2) or cx >= 368 or cy >= 448:
+                raise ValueError(f"counter_0x{wtype:02x} invalid gid={gid}, align={fl}, pos=({cx},{cy})")
             if b[pos + 6 : pos + 24] != bytes(18):
                 raise ValueError(f"counter_0x{wtype:02x} unexpected trailing bytes: {b[pos+6:pos+24].hex('-')}")
             widgets.append((f"counter_{wtype:02x}", gid, cx, cy))
             pos += 24
-        elif wtype == 0x08:  # Distance counter + dot sprite (40 B)
+        elif wtype == 0x08:  # Distance counter + dot sprite (40 B; flag: 0=left, 1=right, 2=center)
             if pos + 40 > bg_off:
                 raise ValueError(f"truncated counter_08 at 0x{pos:x}")
-            gid, _fl, cx, cy = struct.unpack_from("<BBHH", b, pos)
-            if gid >= n_groups or cx >= 368 or cy >= 448:
-                raise ValueError(f"counter_08 invalid gid={gid} or pos=({cx},{cy})")
+            gid, fl, cx, cy = struct.unpack_from("<BBHH", b, pos)
+            if gid >= n_groups or fl not in (0, 1, 2) or cx >= 368 or cy >= 448:
+                raise ValueError(f"counter_08 invalid gid={gid}, align={fl}, pos=({cx},{cy})")
             if b[pos + 6 : pos + 30] != bytes(24) or b[pos + 38 : pos + 40] != b"\x00\x00":
                 raise ValueError(f"counter_08 unexpected padding at 0x{pos:x}")
             aoff, aw, ah = struct.unpack_from("<IHH", b, pos + 30)
             _reg_asset(aoff, aw, ah, "dist_dot", data_start)
             widgets.append(("counter_08", gid, cx, cy, (aoff, aw, ah)))
             pos += 40
-        elif wtype == 0x09:  # Calories counter (15 B)
+        elif wtype == 0x09:  # Calories counter (15 B; flag: 0=left, 1=right, 2=center)
             if pos + 15 > bg_off:
                 raise ValueError(f"truncated counter_09 at 0x{pos:x}")
-            gid, _fl, cx, cy = struct.unpack_from("<BBHH", b, pos)
-            if gid >= n_groups or cx >= 368 or cy >= 448:
-                raise ValueError(f"counter_09 invalid gid={gid} or pos=({cx},{cy})")
+            gid, fl, cx, cy = struct.unpack_from("<BBHH", b, pos)
+            if gid >= n_groups or fl not in (0, 1, 2) or cx >= 368 or cy >= 448:
+                raise ValueError(f"counter_09 invalid gid={gid}, align={fl}, pos=({cx},{cy})")
             if b[pos + 6 : pos + 15] != bytes(9):
                 raise ValueError(f"counter_09 unexpected trailing bytes: {b[pos+6:pos+15].hex('-')}")
             widgets.append(("counter_09", gid, cx, cy))
@@ -310,6 +316,29 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
                         raise ValueError(f"pair_0x{wtype:02x} digit at ({x},{y}) size {w}x{h} leaves 368x448 screen")
             widgets.append((f"pair_{wtype:02x}", (g1, g2), (x1, y1, x2, y2)))
             pos += 10
+        elif wtype == 0x0E:  # 12-month name sprites (196 B: x, y, 12*(off,w,h), 12 alt/zero slots)
+            if pos + 196 > bg_off:
+                raise ValueError(f"truncated month_0e at 0x{pos:x}")
+            mx, my = struct.unpack_from("<HH", b, pos)
+            for i in range(24):
+                aoff, aw, ah = struct.unpack_from("<IHH", b, pos + 4 + i * 8)
+                if i < 12 or aoff != 0:
+                    if mx + aw > 368 or my + ah > 448:
+                        raise ValueError(f"month[{i}] at ({mx},{my}) size {aw}x{ah} leaves 368x448 screen")
+                    _reg_asset(aoff, aw, ah, f"month[{i}]", data_start)
+            widgets.append(("month_0e", mx, my))
+            pos += 196
+        elif wtype == 0x11:  # AM/PM 2-state sprites (25 B: flag, x1, y1, x2, y2, 2*(off,w,h))
+            if pos + 25 > bg_off:
+                raise ValueError(f"truncated ampm_11 at 0x{pos:x}")
+            _fl, x1, y1, x2, y2 = struct.unpack_from("<BHHHH", b, pos)
+            for i, (ax, ay) in enumerate(((x1, y1), (x2, y2))):
+                aoff, aw, ah = struct.unpack_from("<IHH", b, pos + 9 + i * 8)
+                if ax + aw > 368 or ay + ah > 448:
+                    raise ValueError(f"ampm[{i}] at ({ax},{ay}) size {aw}x{ah} leaves 368x448 screen")
+                _reg_asset(aoff, aw, ah, f"ampm[{i}]", data_start)
+            widgets.append(("ampm_11", x1, y1))
+            pos += 25
         elif wtype == 0x12:  # Battery icon levels (6 + count*8 B)
             if pos + 6 > bg_off:
                 raise ValueError(f"truncated batt_12 at 0x{pos:x}")
@@ -323,12 +352,12 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
                 _reg_asset(aoff, aw, ah, f"battery[{i}]", data_start)
             widgets.append(("batt_12", bx, by, cnt))
             pos += 6 + cnt * 8
-        elif wtype == 0x15:  # Battery % counter (6 B)
+        elif wtype == 0x15:  # Battery % counter (6 B; flag: 0=left, 1=right, 2=center)
             if pos + 6 > bg_off:
                 raise ValueError(f"truncated batt_15 at 0x{pos:x}")
-            gid, _fl, cx, cy = struct.unpack_from("<BBHH", b, pos)
-            if gid >= n_groups or cx >= 368 or cy >= 448:
-                raise ValueError(f"batt_15 invalid gid={gid} or pos=({cx},{cy})")
+            gid, fl, cx, cy = struct.unpack_from("<BBHH", b, pos)
+            if gid >= n_groups or fl not in (0, 1, 2) or cx >= 368 or cy >= 448:
+                raise ValueError(f"batt_15 invalid gid={gid}, align={fl}, pos=({cx},{cy})")
             widgets.append(("batt_15", gid, cx, cy))
             pos += 6
         elif wtype == 0x1A:  # Frame animation (6 + count*8 B)
@@ -359,18 +388,25 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
                 _reg_asset(aoff, aw, ah, f"weather[{i}]", data_start)
             widgets.append(("weather_1b", wx, wy, cnt))
             pos += 5 + cnt * 8
-        elif wtype == 0x1C:  # Temp symbols -, °C, °F (6 + (count+1)*8 B)
-            if pos + 6 > bg_off:
+        elif wtype == 0x1C:  # Temp counter + 3 symbols -, °C, °F (30 B: gid, align, x, y, 3*(off,w,h))
+            if pos + 30 > bg_off:
                 raise ValueError(f"truncated temp_1c at 0x{pos:x}")
-            _unk, cnt, tx, ty = struct.unpack_from("<BBHH", b, pos)
-            total = cnt + 1
-            if cnt == 0 or pos + 6 + total * 8 > bg_off:
-                raise ValueError(f"invalid temp_1c count={cnt} at 0x{pos:x}")
-            for i in range(total):
+            gid, fl, tx, ty = struct.unpack_from("<BBHH", b, pos)
+            if gid >= n_groups or fl not in (0, 1, 2) or tx >= 368 or ty >= 448:
+                raise ValueError(f"temp_1c invalid gid={gid}, align={fl}, pos=({tx},{ty})")
+            for i in range(3):
                 aoff, aw, ah = struct.unpack_from("<IHH", b, pos + 6 + i * 8)
                 _reg_asset(aoff, aw, ah, f"temp_sym[{i}]", data_start)
-            widgets.append(("temp_1c", tx, ty, total))
-            pos += 6 + total * 8
+            widgets.append(("temp_1c", gid, tx, ty))
+            pos += 30
+        elif wtype == 0x1E:  # Interactive/region rect (10 B: x, y, w, h, flag)
+            if pos + 10 > bg_off:
+                raise ValueError(f"truncated region_1e at 0x{pos:x}")
+            rx, ry, rw, rh, _fl = struct.unpack_from("<HHHHH", b, pos)
+            if rx + rw > 368 or ry + rh > 448:
+                raise ValueError(f"region_1e rect ({rx},{ry},{rw},{rh}) leaves 368x448 screen")
+            widgets.append(("region_1e", rx, ry, rw, rh))
+            pos += 10
         elif wtype == 0x1F:  # 2-state status/BT icon (20 B)
             if pos + 20 > bg_off:
                 raise ValueError(f"truncated status_1f at 0x{pos:x}")
