@@ -294,7 +294,16 @@
     animSize: 120,
   });
 
+  type SidebarTab = 'style' | 'layout' | 'image';
+  const TABS: Array<{ id: SidebarTab; label: string }> = [
+    { id: 'style', label: 'Style' },
+    { id: 'layout', label: 'Layout' },
+    { id: 'image', label: 'Image' },
+  ];
+
+  let activeTab = $state<SidebarTab>('style');
   let activePreset = $state<string | null>(null);
+  let presetMenuOpen = $state(false);
   let selectedFont = $state('Unbounded');
   let fontMenuOpen = $state(false);
   let fontLoading = $state(false);
@@ -303,6 +312,22 @@
   let canvasEl: HTMLCanvasElement;
   let dotsEl: HTMLCanvasElement;
   let ddEl: HTMLDivElement;
+  let presetDdEl: HTMLDivElement;
+  let tabEls = $state<Partial<Record<SidebarTab, HTMLButtonElement>>>({});
+
+  function onTabKeydown(e: KeyboardEvent) {
+    const idx = TABS.findIndex((t) => t.id === activeTab);
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % TABS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + TABS.length) % TABS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = TABS.length - 1;
+    if (nextIdx === -1) return;
+    e.preventDefault();
+    const next = TABS[nextIdx].id;
+    activeTab = next;
+    tabEls[next]?.focus();
+  }
 
   let mockTime = $state('2359');
   let building = $state(false);
@@ -347,6 +372,7 @@
 
   function applyPreset(name: string) {
     activePreset = name;
+    presetMenuOpen = false;
     inspectResult = null;
     inspectError = null;
     selectedFont = '';
@@ -802,9 +828,15 @@
       if (fontMenuOpen && ddEl && !ddEl.contains(e.target as Node)) {
         fontMenuOpen = false;
       }
+      if (presetMenuOpen && presetDdEl && !presetDdEl.contains(e.target as Node)) {
+        presetMenuOpen = false;
+      }
     };
     const onDocKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && fontMenuOpen) fontMenuOpen = false;
+      if (e.key === 'Escape') {
+        if (fontMenuOpen) fontMenuOpen = false;
+        if (presetMenuOpen) presetMenuOpen = false;
+      }
     };
     document.addEventListener('click', onDocClick);
     document.addEventListener('keydown', onDocKey);
@@ -889,164 +921,97 @@
 
   <!-- Right side panel -->
   <aside class="sidebar" aria-label="Face settings">
+    <div class="sidebar-top">
+      <!-- Face type -->
+      <div class="section-group">
+        <h2>Face type</h2>
+        <div class="mode-seg" role="group" aria-label="Face type">
+          {#each MODES as m}
+            <button
+              type="button"
+              class="mode-seg-btn"
+              aria-pressed={cfg.mode === m.id}
+              onclick={() => selectMode(m.id)}
+            >
+              {m.label}
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      <!-- Tabs -->
+      <div class="tabs-bar" role="tablist" aria-label="Inspector sections">
+        {#each TABS as t}
+          <button
+            bind:this={tabEls[t.id]}
+            type="button"
+            role="tab"
+            id={`tab-${t.id}`}
+            class="tab-btn"
+            aria-selected={activeTab === t.id}
+            tabindex={activeTab === t.id ? 0 : -1}
+            onclick={() => (activeTab = t.id)}
+            onkeydown={onTabKeydown}
+          >
+            {t.label}
+          </button>
+        {/each}
+      </div>
+    </div>
+
     <div class="ov panel-scroll" {@attach overlayScroll}>
       <div class="sc body">
-        <!-- Face type -->
-        <div class="section-group">
-          <h2>Face type</h2>
-          <div class="row">
-            {#each MODES as m}
-              <button
-                type="button"
-                class="btn"
-                aria-pressed={cfg.mode === m.id}
-                onclick={() => selectMode(m.id)}
-              >
-                {m.label}
-              </button>
-            {/each}
-          </div>
-        </div>
-
-        <!-- Presets -->
-        <div class="section-group">
-          <h2>Start from a preset</h2>
-          <div class="row">
-            {#each Object.keys(PRESETS) as name}
-              <button
-                type="button"
-                class="btn"
-                aria-pressed={activePreset === name}
-                onclick={() => applyPreset(name)}
-              >
-                {name}
-              </button>
-            {/each}
-          </div>
-        </div>
-
-        <!-- Colors -->
-        <div class="section-group">
-          <h2>Colors</h2>
-          <div class="colors-row">
-            {#if cfg.mode === 'analog'}
-              {#each [
-                ['bgColor', 'Dial BG'],
-                ['dialColor', 'Markers'],
-                ['hourHandColor', 'Hour hand'],
-                ['minHandColor', 'Min hand'],
-                ['secHandColor', 'Sec hand'],
-              ] as [key, label]}
-                <div class="color-item">
-                  <input
-                    type="color"
-                    aria-label={`Pick ${label} color`}
-                    bind:value={cfg[key as ColorKey]}
-                    oninput={markEdited}
-                    class="swatch-input"
-                  />
-                  <span class="color-meta">
-                    <span class="color-label">{label}</span>
-                    <input
-                      type="text"
-                      class="color-hex-input"
-                      aria-label={`${label} hex color`}
-                      value={cfg[key as ColorKey]}
-                      oninput={(e) => onHexInput(key as ColorKey, e)}
-                      onblur={(e) => onHexBlur(key as ColorKey, e)}
-                      spellcheck="false"
-                      maxlength="7"
-                    />
-                  </span>
-                </div>
-              {/each}
-            {:else}
-              {#each [
-                ['hourColor', 'Hours'],
-                ['minColor', 'Minutes'],
-                ['bgColor', 'Background'],
-                ...(cfg.mode !== 'digital' ? [['weekdayColor', 'Weekday']] : []),
-                ...(cfg.mode === 'telemetry' ? [['statColor', 'Stats']] : []),
-                ...(cfg.mode === 'animated' ? [['animAccent', 'Animation']] : []),
-              ] as [key, label]}
-                <div class="color-item">
-                  <input
-                    type="color"
-                    aria-label={`Pick ${label} color`}
-                    bind:value={cfg[key as ColorKey]}
-                    oninput={markEdited}
-                    class="swatch-input"
-                  />
-                  <span class="color-meta">
-                    <span class="color-label">{label}</span>
-                    <input
-                      type="text"
-                      class="color-hex-input"
-                      aria-label={`${label} hex color`}
-                      value={cfg[key as ColorKey]}
-                      oninput={(e) => onHexInput(key as ColorKey, e)}
-                      onblur={(e) => onHexBlur(key as ColorKey, e)}
-                      spellcheck="false"
-                      maxlength="7"
-                    />
-                  </span>
-                </div>
-              {/each}
-            {/if}
-          </div>
-        </div>
-
-        <!-- Font -->
-        <div class="section-group">
-          <h2>Font</h2>
-          <div class="grid-2">
-            <div class="dd" bind:this={ddEl}>
-              <button
-                type="button"
-                class="btn trig"
-                aria-haspopup="listbox"
-                aria-expanded={fontMenuOpen}
-                onclick={() => (fontMenuOpen = !fontMenuOpen)}
-              >
-                <span
-                  class="trig-label"
-                  style={selectedFont ? `font-family: "${selectedFont}", sans-serif` : ''}
+        <!-- Style tab -->
+        <div
+          role="tabpanel"
+          aria-labelledby="tab-style"
+          hidden={activeTab !== 'style' ? true : undefined}
+        >
+          <div class="tab-panel-body">
+            <!-- Preset -->
+            <div class="section-group">
+              <h2>Preset</h2>
+              <div class="dd" bind:this={presetDdEl}>
+                <button
+                  type="button"
+                  class="btn trig"
+                  aria-haspopup="listbox"
+                  aria-expanded={presetMenuOpen}
+                  onclick={() => {
+                    presetMenuOpen = !presetMenuOpen;
+                    if (presetMenuOpen) fontMenuOpen = false;
+                  }}
                 >
-                  {fontButtonLabel}
-                </span>
-                <svg
-                  class="chev"
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
-              </button>
+                  <span class="trig-label">{activePreset ?? 'Custom'}</span>
+                  <svg
+                    class="chev"
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
+                </button>
 
-              {#if fontMenuOpen}
-                <div class="ov menu" {@attach overlayScroll} role="listbox" aria-label="Google Fonts">
-                  <div class="sc" {@attach setupFontObserver}>
-                    {#each FONT_GROUPS as group}
-                      <div class="menu-group">{group}</div>
-                      {#each GOOGLE_FONTS.filter((f) => f.group === group) as font}
+                {#if presetMenuOpen}
+                  <div class="ov menu" {@attach overlayScroll} role="listbox" aria-label="Presets">
+                    <div class="sc">
+                      {#each Object.keys(PRESETS) as name}
                         <button
                           type="button"
                           class="menu-opt"
-                          data-font={font.name}
-                          aria-pressed={selectedFont === font.name}
-                          onclick={() => selectGoogleFont(font.name)}
+                          role="option"
+                          aria-selected={activePreset === name}
+                          onclick={() => applyPreset(name)}
                         >
-                          <span style="font-family: '{font.name}', sans-serif; font-weight: {font.weight}">
-                            {font.name}
-                          </span>
-                          {#if selectedFont === font.name}
+                          <span>{name}</span>
+                          {#if activePreset === name}
                             <svg
                               width="15"
                               height="15"
@@ -1063,351 +1028,518 @@
                           {/if}
                         </button>
                       {/each}
-                    {/each}
+                    </div>
+                    <i class="thumb" aria-hidden="true"></i>
                   </div>
-                  <i class="thumb" aria-hidden="true"></i>
-                </div>
-              {/if}
+                {/if}
+              </div>
             </div>
 
-            <label class="btn">
-              Load .ttf or .otf
-              <input type="file" accept=".ttf,.otf,.woff2" onchange={onFontUpload} class="hidden" />
-            </label>
+            <!-- Colors -->
+            <div class="section-group">
+              <h2>Colors</h2>
+              <div class="colors-grid">
+                {#if cfg.mode === 'analog'}
+                  {#each [
+                    ['bgColor', 'Dial BG'],
+                    ['dialColor', 'Markers'],
+                    ['hourHandColor', 'Hour hand'],
+                    ['minHandColor', 'Min hand'],
+                    ['secHandColor', 'Sec hand'],
+                  ] as [key, label]}
+                    <div class="color-item">
+                      <input
+                        type="color"
+                        aria-label={`Pick ${label} color`}
+                        bind:value={cfg[key as ColorKey]}
+                        oninput={markEdited}
+                        class="swatch-input"
+                      />
+                      <span class="color-meta">
+                        <span class="color-label">{label}</span>
+                        <input
+                          type="text"
+                          class="color-hex-input"
+                          aria-label={`${label} hex color`}
+                          value={cfg[key as ColorKey]}
+                          oninput={(e) => onHexInput(key as ColorKey, e)}
+                          onblur={(e) => onHexBlur(key as ColorKey, e)}
+                          spellcheck="false"
+                          maxlength="7"
+                        />
+                      </span>
+                    </div>
+                  {/each}
+                {:else}
+                  {#each [
+                    ['hourColor', 'Hours'],
+                    ['minColor', 'Minutes'],
+                    ['bgColor', 'Background'],
+                    ...(cfg.mode !== 'digital' ? [['weekdayColor', 'Weekday']] : []),
+                    ...(cfg.mode === 'telemetry' ? [['statColor', 'Stats']] : []),
+                    ...(cfg.mode === 'animated' ? [['animAccent', 'Animation']] : []),
+                  ] as [key, label]}
+                    <div class="color-item">
+                      <input
+                        type="color"
+                        aria-label={`Pick ${label} color`}
+                        bind:value={cfg[key as ColorKey]}
+                        oninput={markEdited}
+                        class="swatch-input"
+                      />
+                      <span class="color-meta">
+                        <span class="color-label">{label}</span>
+                        <input
+                          type="text"
+                          class="color-hex-input"
+                          aria-label={`${label} hex color`}
+                          value={cfg[key as ColorKey]}
+                          oninput={(e) => onHexInput(key as ColorKey, e)}
+                          onblur={(e) => onHexBlur(key as ColorKey, e)}
+                          spellcheck="false"
+                          maxlength="7"
+                        />
+                      </span>
+                    </div>
+                  {/each}
+                {/if}
+              </div>
+            </div>
+
+            <!-- Font -->
+            <div class="section-group">
+              <h2>Font</h2>
+              <div class="grid-2">
+                <div class="dd" bind:this={ddEl}>
+                  <button
+                    type="button"
+                    class="btn trig"
+                    aria-haspopup="listbox"
+                    aria-expanded={fontMenuOpen}
+                    onclick={() => {
+                      fontMenuOpen = !fontMenuOpen;
+                      if (fontMenuOpen) presetMenuOpen = false;
+                    }}
+                  >
+                    <span
+                      class="trig-label"
+                      style={selectedFont ? `font-family: "${selectedFont}", sans-serif` : ''}
+                    >
+                      {fontButtonLabel}
+                    </span>
+                    <svg
+                      class="chev"
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </button>
+
+                  {#if fontMenuOpen}
+                    <div class="ov menu" {@attach overlayScroll} role="listbox" aria-label="Google Fonts">
+                      <div class="sc" {@attach setupFontObserver}>
+                        {#each FONT_GROUPS as group}
+                          <div class="menu-group">{group}</div>
+                          {#each GOOGLE_FONTS.filter((f) => f.group === group) as font}
+                            <button
+                              type="button"
+                              class="menu-opt"
+                              data-font={font.name}
+                              aria-pressed={selectedFont === font.name}
+                              onclick={() => selectGoogleFont(font.name)}
+                            >
+                              <span style="font-family: '{font.name}', sans-serif; font-weight: {font.weight}">
+                                {font.name}
+                              </span>
+                              {#if selectedFont === font.name}
+                                <svg
+                                  width="15"
+                                  height="15"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  stroke-width="2.2"
+                                  stroke-linecap="round"
+                                  stroke-linejoin="round"
+                                  aria-hidden="true"
+                                >
+                                  <path d="M20 6 9 17l-5-5" />
+                                </svg>
+                              {/if}
+                            </button>
+                          {/each}
+                        {/each}
+                      </div>
+                      <i class="thumb" aria-hidden="true"></i>
+                    </div>
+                  {/if}
+                </div>
+
+                <label class="btn">
+                  Load .ttf or .otf
+                  <input type="file" accept=".ttf,.otf,.woff2" onchange={onFontUpload} class="hidden" />
+                </label>
+              </div>
+            </div>
           </div>
         </div>
 
-        <!-- Size and position / Analog dial -->
-        {#if cfg.mode === 'analog'}
-          <div class="section-group">
-            <h2>Dial &amp; hands</h2>
-            <div class="row">
-              {#each ['typography', 'ticks', 'minimal', 'none'] as style}
-                <button
-                  type="button"
-                  class="btn"
-                  aria-pressed={cfg.dialStyle === style}
-                  onclick={() => {
-                    cfg.dialStyle = style as StudioConfig['dialStyle'];
-                    markEdited();
-                  }}
-                >
-                  {style[0].toUpperCase() + style.slice(1)}
-                </button>
-              {/each}
-            </div>
-            <div class="row">
-              <button
-                type="button"
-                class="btn"
-                aria-pressed={cfg.showSecHand}
-                onclick={() => {
-                  cfg.showSecHand = !cfg.showSecHand;
-                  markEdited();
-                }}
-              >
-                {cfg.showSecHand ? 'Second hand: On' : 'Second hand: Off'}
-              </button>
-            </div>
-          </div>
-        {:else}
-          <div class="section-group">
-            <h2>Size and position</h2>
-            <div class="grid-2">
-              <label class="slider-field">
-                <span class="slider-label">Font size</span>
-                <span class="slider-val">{cfg.fontSize} px</span>
-                <input
-                  type="range"
-                  min="72"
-                  max="160"
-                  bind:value={cfg.fontSize}
-                  oninput={markEdited}
-                  style="--slider-progress: {pct(cfg.fontSize, 72, 160)}"
-                  class="range-slider"
-                />
-              </label>
-
-              <label class="slider-field">
-                <span class="slider-label">Gap</span>
-                <span class="slider-val">{cfg.digitGap} px</span>
-                <input
-                  type="range"
-                  min="0"
-                  max="40"
-                  bind:value={cfg.digitGap}
-                  oninput={markEdited}
-                  style="--slider-progress: {pct(cfg.digitGap, 0, 40)}"
-                  class="range-slider"
-                />
-              </label>
-
-              <label class="slider-field">
-                <span class="slider-label">Hours Y</span>
-                <span class="slider-val">{cfg.hourY}</span>
-                <input
-                  type="range"
-                  min="16"
-                  max="240"
-                  bind:value={cfg.hourY}
-                  oninput={markEdited}
-                  style="--slider-progress: {pct(cfg.hourY, 16, 240)}"
-                  class="range-slider"
-                />
-              </label>
-
-              <label class="slider-field">
-                <span class="slider-label">Minutes Y</span>
-                <span class="slider-val">{cfg.minY}</span>
-                <input
-                  type="range"
-                  min="140"
-                  max="340"
-                  bind:value={cfg.minY}
-                  oninput={markEdited}
-                  style="--slider-progress: {pct(cfg.minY, 140, 340)}"
-                  class="range-slider"
-                />
-              </label>
-
-              <label class="slider-field">
-                <span class="slider-label">Digit width</span>
-                <span class="slider-val">{cfg.digitW}</span>
-                <input
-                  type="range"
-                  min="64"
-                  max="160"
-                  bind:value={cfg.digitW}
-                  oninput={markEdited}
-                  style="--slider-progress: {pct(cfg.digitW, 64, 160)}"
-                  class="range-slider"
-                />
-              </label>
-
-              <label class="slider-field">
-                <span class="slider-label">Digit height</span>
-                <span class="slider-val">{cfg.digitH}</span>
-                <input
-                  type="range"
-                  min="80"
-                  max="180"
-                  bind:value={cfg.digitH}
-                  oninput={markEdited}
-                  style="--slider-progress: {pct(cfg.digitH, 80, 180)}"
-                  class="range-slider"
-                />
-              </label>
-
-              {#if cfg.mode !== 'digital'}
-                <label class="slider-field">
-                  <span class="slider-label">Weekday Y</span>
-                  <span class="slider-val">{cfg.weekdayY}</span>
+        <!-- Layout tab -->
+        <div
+          role="tabpanel"
+          aria-labelledby="tab-layout"
+          hidden={activeTab !== 'layout' ? true : undefined}
+        >
+          <div class="tab-panel-body">
+            {#if cfg.mode === 'analog'}
+              <div class="section-group">
+                <h2>Dial</h2>
+                <div class="row">
+                  {#each ['typography', 'ticks', 'minimal', 'none'] as style}
+                    <button
+                      type="button"
+                      class="btn"
+                      style="flex: 1"
+                      aria-pressed={cfg.dialStyle === style}
+                      onclick={() => {
+                        cfg.dialStyle = style as StudioConfig['dialStyle'];
+                        markEdited();
+                      }}
+                    >
+                      {style[0].toUpperCase() + style.slice(1)}
+                    </button>
+                  {/each}
+                </div>
+                <label class="toggle-row">
+                  <span>Second hand</span>
                   <input
-                    type="range"
-                    min="8"
-                    max="400"
-                    bind:value={cfg.weekdayY}
-                    oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.weekdayY, 8, 400)}"
-                    class="range-slider"
+                    type="checkbox"
+                    class="toggle-check"
+                    bind:checked={cfg.showSecHand}
+                    onchange={markEdited}
                   />
                 </label>
-                <div class="row" style="align-self: end">
+              </div>
+            {:else}
+              {#if cfg.mode !== 'digital'}
+                <div class="toggle-row">
+                  <span>Day format</span>
                   <button
                     type="button"
                     class="btn"
-                    style="width: 100%"
+                    style="min-height: 36px; padding: 0 14px"
                     aria-pressed={cfg.weekdayFull}
                     onclick={() => {
                       cfg.weekdayFull = !cfg.weekdayFull;
                       markEdited();
                     }}
                   >
-                    {cfg.weekdayFull ? 'Day: Full' : 'Day: Short'}
+                    {cfg.weekdayFull ? 'Full' : 'Short'}
                   </button>
                 </div>
               {/if}
 
-              {#if cfg.mode === 'telemetry'}
+              <div class="grid-2">
                 <label class="slider-field">
-                  <span class="slider-label">Steps Y</span>
-                  <span class="slider-val">{cfg.stepsY}</span>
+                  <span class="slider-label">Font size</span>
+                  <span class="slider-val">{cfg.fontSize} px</span>
                   <input
                     type="range"
-                    min="20"
-                    max="410"
-                    bind:value={cfg.stepsY}
+                    min="72"
+                    max="160"
+                    bind:value={cfg.fontSize}
                     oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.stepsY, 20, 410)}"
+                    style="--slider-progress: {pct(cfg.fontSize, 72, 160)}"
                     class="range-slider"
                   />
                 </label>
-                <label class="slider-field">
-                  <span class="slider-label">Calories Y</span>
-                  <span class="slider-val">{cfg.calY}</span>
-                  <input
-                    type="range"
-                    min="20"
-                    max="410"
-                    bind:value={cfg.calY}
-                    oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.calY, 20, 410)}"
-                    class="range-slider"
-                  />
-                </label>
-              {/if}
 
-              {#if cfg.mode === 'animated'}
                 <label class="slider-field">
-                  <span class="slider-label">Anim Y</span>
-                  <span class="slider-val">{cfg.animY}</span>
+                  <span class="slider-label">Gap</span>
+                  <span class="slider-val">{cfg.digitGap} px</span>
                   <input
                     type="range"
-                    min="8"
-                    max="260"
-                    bind:value={cfg.animY}
+                    min="0"
+                    max="40"
+                    bind:value={cfg.digitGap}
                     oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.animY, 8, 260)}"
+                    style="--slider-progress: {pct(cfg.digitGap, 0, 40)}"
                     class="range-slider"
                   />
                 </label>
+
                 <label class="slider-field">
-                  <span class="slider-label">Anim size</span>
-                  <span class="slider-val">{cfg.animSize} px</span>
+                  <span class="slider-label">Hours Y</span>
+                  <span class="slider-val">{cfg.hourY}</span>
+                  <input
+                    type="range"
+                    min="16"
+                    max="240"
+                    bind:value={cfg.hourY}
+                    oninput={markEdited}
+                    style="--slider-progress: {pct(cfg.hourY, 16, 240)}"
+                    class="range-slider"
+                  />
+                </label>
+
+                <label class="slider-field">
+                  <span class="slider-label">Minutes Y</span>
+                  <span class="slider-val">{cfg.minY}</span>
+                  <input
+                    type="range"
+                    min="140"
+                    max="340"
+                    bind:value={cfg.minY}
+                    oninput={markEdited}
+                    style="--slider-progress: {pct(cfg.minY, 140, 340)}"
+                    class="range-slider"
+                  />
+                </label>
+
+                <label class="slider-field">
+                  <span class="slider-label">Digit width</span>
+                  <span class="slider-val">{cfg.digitW}</span>
                   <input
                     type="range"
                     min="64"
-                    max="214"
-                    bind:value={cfg.animSize}
+                    max="160"
+                    bind:value={cfg.digitW}
                     oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.animSize, 64, 214)}"
+                    style="--slider-progress: {pct(cfg.digitW, 64, 160)}"
                     class="range-slider"
                   />
                 </label>
+
+                <label class="slider-field">
+                  <span class="slider-label">Digit height</span>
+                  <span class="slider-val">{cfg.digitH}</span>
+                  <input
+                    type="range"
+                    min="80"
+                    max="180"
+                    bind:value={cfg.digitH}
+                    oninput={markEdited}
+                    style="--slider-progress: {pct(cfg.digitH, 80, 180)}"
+                    class="range-slider"
+                  />
+                </label>
+
+                {#if cfg.mode !== 'digital'}
+                  <label class="slider-field">
+                    <span class="slider-label">Weekday Y</span>
+                    <span class="slider-val">{cfg.weekdayY}</span>
+                    <input
+                      type="range"
+                      min="8"
+                      max="400"
+                      bind:value={cfg.weekdayY}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.weekdayY, 8, 400)}"
+                      class="range-slider"
+                    />
+                  </label>
+                {/if}
+
+                {#if cfg.mode === 'telemetry'}
+                  <label class="slider-field">
+                    <span class="slider-label">Steps Y</span>
+                    <span class="slider-val">{cfg.stepsY}</span>
+                    <input
+                      type="range"
+                      min="20"
+                      max="410"
+                      bind:value={cfg.stepsY}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.stepsY, 20, 410)}"
+                      class="range-slider"
+                    />
+                  </label>
+                  <label class="slider-field">
+                    <span class="slider-label">Calories Y</span>
+                    <span class="slider-val">{cfg.calY}</span>
+                    <input
+                      type="range"
+                      min="20"
+                      max="410"
+                      bind:value={cfg.calY}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.calY, 20, 410)}"
+                      class="range-slider"
+                    />
+                  </label>
+                {/if}
+
+                {#if cfg.mode === 'animated'}
+                  <label class="slider-field">
+                    <span class="slider-label">Anim Y</span>
+                    <span class="slider-val">{cfg.animY}</span>
+                    <input
+                      type="range"
+                      min="8"
+                      max="260"
+                      bind:value={cfg.animY}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.animY, 8, 260)}"
+                      class="range-slider"
+                    />
+                  </label>
+                  <label class="slider-field">
+                    <span class="slider-label">Anim size</span>
+                    <span class="slider-val">{cfg.animSize} px</span>
+                    <input
+                      type="range"
+                      min="64"
+                      max="214"
+                      bind:value={cfg.animSize}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.animSize, 64, 214)}"
+                      class="range-slider"
+                    />
+                  </label>
+                {/if}
+              </div>
+
+              {#if cfg.mode === 'animated'}
+                <div class="row">
+                  <label class="btn" style="flex: 1">
+                    {cfg.animFrames.length ? `${cfg.animFrames.length} frames loaded` : 'Upload animation PNG frames'}
+                    <input type="file" accept="image/*" multiple onchange={onAnimFramesUpload} class="hidden" />
+                  </label>
+                  {#if cfg.animFrames.length}
+                    <button type="button" class="btn" onclick={() => { cfg.animFrames = []; markDirty(); }}>Clear</button>
+                  {/if}
+                </div>
+              {/if}
+            {/if}
+          </div>
+        </div>
+
+        <!-- Image tab -->
+        <div
+          role="tabpanel"
+          aria-labelledby="tab-image"
+          hidden={activeTab !== 'image' ? true : undefined}
+        >
+          <div class="tab-panel-body">
+            <div class="row">
+              <label class="btn" style="flex: 1">
+                {cfg.bgImage ? 'Replace background image' : 'Add background image'}
+                <input type="file" accept="image/*" onchange={onBgUpload} class="hidden" />
+              </label>
+              {#if cfg.bgImage}
+                <button type="button" class="btn" onclick={() => { cfg.bgImage = null; resetBgTransform(); }}>Clear</button>
               {/if}
             </div>
 
-            {#if cfg.mode === 'animated'}
-              <div class="row" style="margin-top: 8px">
-                <label class="btn" style="flex: 1">
-                  {cfg.animFrames.length ? `${cfg.animFrames.length} frames loaded` : 'Upload animation PNG frames'}
-                  <input type="file" accept="image/*" multiple onchange={onAnimFramesUpload} class="hidden" />
+            {#if cfg.bgImage}
+              <div class="grid-2">
+                <label class="slider-field">
+                  <span class="slider-label">Crop zoom</span>
+                  <span class="slider-val">{Math.round((cfg.bgZoom ?? 1) * 100)}%</span>
+                  <input
+                    type="range"
+                    min="1"
+                    max="3"
+                    step="0.01"
+                    value={cfg.bgZoom ?? 1}
+                    oninput={(e) => setBgTransform(Number((e.currentTarget as HTMLInputElement).value), cfg.bgOffsetX ?? 0, cfg.bgOffsetY ?? 0)}
+                    style="--slider-progress: {pct(cfg.bgZoom ?? 1, 1, 3)}"
+                    class="range-slider"
+                  />
                 </label>
-                {#if cfg.animFrames.length}
-                  <button type="button" class="btn" onclick={() => { cfg.animFrames = []; markDirty(); }}>Clear</button>
-                {/if}
+
+                <label class="slider-field">
+                  <span class="slider-label">Vignette</span>
+                  <span class="slider-val">{cfg.bgVignette ?? 0}%</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="1"
+                    bind:value={cfg.bgVignette}
+                    oninput={markDirty}
+                    style="--slider-progress: {pct(cfg.bgVignette ?? 0, 0, 100)}"
+                    class="range-slider"
+                  />
+                </label>
+
+                <label class="slider-field">
+                  <span class="slider-label">Exposure</span>
+                  <span class="slider-val">{(cfg.bgExposure ?? 100) - 100 > 0 ? `+${(cfg.bgExposure ?? 100) - 100}%` : `${(cfg.bgExposure ?? 100) - 100}%`}</span>
+                  <input
+                    type="range"
+                    min="30"
+                    max="170"
+                    step="1"
+                    bind:value={cfg.bgExposure}
+                    oninput={markDirty}
+                    style="--slider-progress: {pct(cfg.bgExposure ?? 100, 30, 170)}"
+                    class="range-slider"
+                  />
+                </label>
+
+                <label class="slider-field">
+                  <span class="slider-label">Contrast</span>
+                  <span class="slider-val">{(cfg.bgContrast ?? 0) > 0 ? `+${cfg.bgContrast}` : `${cfg.bgContrast ?? 0}`}</span>
+                  <input
+                    type="range"
+                    min="-100"
+                    max="100"
+                    step="1"
+                    bind:value={cfg.bgContrast}
+                    oninput={markDirty}
+                    style="--slider-progress: {pct(cfg.bgContrast ?? 0, -100, 100)}"
+                    class="range-slider"
+                  />
+                </label>
+
+                <label class="slider-field">
+                  <span class="slider-label">Saturation</span>
+                  <span class="slider-val">{cfg.bgSaturation ?? 100}%</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="200"
+                    step="1"
+                    bind:value={cfg.bgSaturation}
+                    oninput={markDirty}
+                    style="--slider-progress: {pct(cfg.bgSaturation ?? 100, 0, 200)}"
+                    class="range-slider"
+                  />
+                </label>
+
+                <label class="slider-field">
+                  <span class="slider-label">Blur</span>
+                  <span class="slider-val">{cfg.bgBlur ?? 0} px</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="12"
+                    step="0.5"
+                    bind:value={cfg.bgBlur}
+                    oninput={markDirty}
+                    style="--slider-progress: {pct(cfg.bgBlur ?? 0, 0, 12)}"
+                    class="range-slider"
+                  />
+                </label>
               </div>
+              <div class="row" style="align-items: center; justify-content: space-between">
+                <span class="image-hint">Drag preview to pan · scroll to zoom</span>
+                <button type="button" class="btn" onclick={resetBgTransform}>Reset image</button>
+              </div>
+            {:else}
+              <p class="image-hint">Upload an image to adjust crop, exposure, contrast, saturation, blur, and vignette.</p>
             {/if}
           </div>
-        {/if}
-
-        <!-- Background image -->
-        <div class="row">
-          <label class="btn" style="flex: 1">
-            {cfg.bgImage ? 'Replace background image' : 'Add background image'}
-            <input type="file" accept="image/*" onchange={onBgUpload} class="hidden" />
-          </label>
-          {#if cfg.bgImage}
-            <button type="button" class="btn" onclick={() => { cfg.bgImage = null; resetBgTransform(); }}>Clear</button>
-          {/if}
         </div>
-        {#if cfg.bgImage}
-          <div class="grid-2" style="margin-top: 8px">
-            <label class="slider-field">
-              <span class="slider-label">Crop zoom</span>
-              <span class="slider-val">{Math.round((cfg.bgZoom ?? 1) * 100)}%</span>
-              <input
-                type="range"
-                min="1"
-                max="3"
-                step="0.01"
-                value={cfg.bgZoom ?? 1}
-                oninput={(e) => setBgTransform(Number((e.currentTarget as HTMLInputElement).value), cfg.bgOffsetX ?? 0, cfg.bgOffsetY ?? 0)}
-                style="--slider-progress: {pct(cfg.bgZoom ?? 1, 1, 3)}"
-                class="range-slider"
-              />
-            </label>
-
-            <label class="slider-field">
-              <span class="slider-label">Vignette</span>
-              <span class="slider-val">{cfg.bgVignette ?? 0}%</span>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                step="1"
-                bind:value={cfg.bgVignette}
-                oninput={markDirty}
-                style="--slider-progress: {pct(cfg.bgVignette ?? 0, 0, 100)}"
-                class="range-slider"
-              />
-            </label>
-
-            <label class="slider-field">
-              <span class="slider-label">Exposure</span>
-              <span class="slider-val">{(cfg.bgExposure ?? 100) - 100 > 0 ? `+${(cfg.bgExposure ?? 100) - 100}%` : `${(cfg.bgExposure ?? 100) - 100}%`}</span>
-              <input
-                type="range"
-                min="30"
-                max="170"
-                step="1"
-                bind:value={cfg.bgExposure}
-                oninput={markDirty}
-                style="--slider-progress: {pct(cfg.bgExposure ?? 100, 30, 170)}"
-                class="range-slider"
-              />
-            </label>
-
-            <label class="slider-field">
-              <span class="slider-label">Contrast</span>
-              <span class="slider-val">{(cfg.bgContrast ?? 0) > 0 ? `+${cfg.bgContrast}` : `${cfg.bgContrast ?? 0}`}</span>
-              <input
-                type="range"
-                min="-100"
-                max="100"
-                step="1"
-                bind:value={cfg.bgContrast}
-                oninput={markDirty}
-                style="--slider-progress: {pct(cfg.bgContrast ?? 0, -100, 100)}"
-                class="range-slider"
-              />
-            </label>
-
-            <label class="slider-field">
-              <span class="slider-label">Saturation</span>
-              <span class="slider-val">{cfg.bgSaturation ?? 100}%</span>
-              <input
-                type="range"
-                min="0"
-                max="200"
-                step="1"
-                bind:value={cfg.bgSaturation}
-                oninput={markDirty}
-                style="--slider-progress: {pct(cfg.bgSaturation ?? 100, 0, 200)}"
-                class="range-slider"
-              />
-            </label>
-
-            <label class="slider-field">
-              <span class="slider-label">Blur</span>
-              <span class="slider-val">{cfg.bgBlur ?? 0} px</span>
-              <input
-                type="range"
-                min="0"
-                max="12"
-                step="0.5"
-                bind:value={cfg.bgBlur}
-                oninput={markDirty}
-                style="--slider-progress: {pct(cfg.bgBlur ?? 0, 0, 12)}"
-                class="range-slider"
-              />
-            </label>
-          </div>
-          <div class="row" style="align-items: center; justify-content: space-between; margin-top: 6px">
-            <span style="font-size: 11px; opacity: 0.65">Drag preview to pan · scroll to zoom</span>
-            <button type="button" class="btn" onclick={resetBgTransform}>Reset image</button>
-          </div>
-        {/if}
       </div>
 
       <i class="thumb" aria-hidden="true"></i>
@@ -1457,60 +1589,6 @@
           {/if}
         </span>
 
-        {#if !building && !activeError && !buildDirty && activeReport && activeSha}
-          <span class="dock-status-meta">
-            {activeReport.size.toLocaleString()} B · CRC 0x{activeReport.crc16.toString(16).toUpperCase().padStart(4, '0')}
-          </span>
-        {/if}
-      </div>
-
-      {#if notice}
-        <p class="dock-notice" role="status">{notice}</p>
-      {/if}
-
-      <div class="grid-2 dock-primary-row">
-        <button
-          type="button"
-          class="btn btn-flash"
-          disabled={building || flashing}
-          onclick={handleFlash}
-        >
-          {flashing ? `Flashing ${flashPct}%…` : 'Flash to P86'}
-        </button>
-
-        <button
-          type="button"
-          class="btn btn-flasher"
-          disabled={building || flashing}
-          onclick={downloadFlasher}
-        >
-          Download flasher
-        </button>
-      </div>
-
-      <p class="dock-req">Flasher requires Python 3.10+ (Windows 10/11; installs bleak if missing).</p>
-
-      <div class="grid-2 dock-actions">
-        <button type="button" class="btn" disabled={building} onclick={runBuild}>
-          {building ? 'Compiling…' : 'Compile and verify'}
-        </button>
-
-        <button
-          type="button"
-          class="btn"
-          disabled={building || flashing}
-          onclick={downloadBin}
-        >
-          Download .bin
-        </button>
-      </div>
-
-      <div class="dock-links">
-        <label class="dock-link">
-          Verify existing .bin
-          <input type="file" accept=".bin" onchange={onBinInspect} class="hidden" />
-        </label>
-
         <button
           type="button"
           class="dock-link dock-log-toggle"
@@ -1529,6 +1607,50 @@
           >
             <path d="M7 10l5 5 5-5z" />
           </svg>
+        </button>
+      </div>
+
+      {#if notice}
+        <p class="dock-notice" role="status">{notice}</p>
+      {/if}
+
+      <div class="grid-2 dock-primary-row">
+        <button type="button" class="btn btn-flash" disabled={building} onclick={runBuild}>
+          {building ? 'Compiling…' : 'Compile and verify'}
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-flasher"
+          disabled={building || flashing}
+          onclick={handleFlash}
+        >
+          {flashing ? `Flashing ${flashPct}%…` : 'Flash to P86'}
+        </button>
+      </div>
+
+      <div class="dock-links">
+        <label class="dock-link">
+          Verify existing .bin
+          <input type="file" accept=".bin" onchange={onBinInspect} class="hidden" />
+        </label>
+
+        <button
+          type="button"
+          class="dock-link"
+          disabled={building || flashing}
+          onclick={downloadBin}
+        >
+          Download .bin
+        </button>
+
+        <button
+          type="button"
+          class="dock-link"
+          disabled={building || flashing}
+          onclick={downloadFlasher}
+        >
+          Get flasher (Python 3.10+)
         </button>
       </div>
 
