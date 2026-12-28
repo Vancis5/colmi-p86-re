@@ -9,7 +9,7 @@ All BLE protocol details, binary formats, checksums, and activation sequences we
 > Flashing a malformed watch face to slot `0x07` can freeze the watch, show corrupted white lines, and repeatedly bootloop trying to re-render the active face.  
 > Earlier testing hit this with `twotone_big.bin` — not because `ver=0x0002` is invalid (official `twotone_face_4.bin` uses `ver=0x0002`), but because the builder blind-sliced `tpl[:0xEC]` with zero read-back verification.  
 > **Recovery:** hold the power button to force a reboot, then install an official face from COLMI Fit to overwrite slot `0x07`.  
-> **Rule:** `tools/p86_store_v4.py` and `tools/p86_cli.py` are hard-locked to run `tools/verify_face.py`'s standalone `simulate_watch()` decoder before BLE initializes. See [`docs/REPORT.md`](docs/REPORT.md) Section 7 for the full postmortem.
+> **Rule:** `tools/p86_store.py` and `tools/p86_cli.py` are hard-locked to run `tools/verify_face.py`'s standalone `simulate_watch()` decoder before BLE initializes. See [`docs/REPORT.md`](docs/REPORT.md) Section 7 for the full postmortem.
 
 ---
 
@@ -20,7 +20,7 @@ colmi-p86-re/
 ├── tools/
 │   ├── p86_cli.py            # One-command CLI (verify + upload + patch minimal)
 │   ├── verify_face.py        # Strict standalone read-back gatekeeper & mock 12:34 renderer
-│   ├── p86_store_v4.py       # 0x74 BLE uploader (hard-locked to verify_face.simulate_watch)
+│   ├── p86_store.py       # 0x74 BLE uploader (hard-locked to verify_face.simulate_watch)
 │   ├── render_preview.py     # Pure-stdlib 368x448 preview renderer (includes telemetry overlays)
 │   ├── build_face_fixed.py   # Store face builder (Montserrat-SemiBold, clean groups[3] digits)
 │   ├── unpack_store_face.py  # 0x74 header & row-table unpacker
@@ -70,11 +70,11 @@ Never touch `0xAE00` or any OTA/DFU service.
 3. Watch requests `10,240`-byte chunks via `RX FEE3 fe-ea-20-07-74-<idx_2B_BE>`; send raw `244`-byte packets on `FEE6`
 4. Checksum: `RX FEE3 fe-ea-20-09-74-ff-ff-<crc16_2B_BE>` using **CRC-16/CCITT (`poly=0x1021`, `init=0xFEEA`)**
 5. OK reply (only if CRC matches): `TX FEE2 fe-ea-20-09-74-00-00-00-00`
-6. Post-transfer activation:
-   - `TX FEE2 fe-ea-20-0a-b4-11-63-82-00-00`
-   - `TX FEE2 fe-ea-20-06-19-07` (switch to slot `0x07`)
-   - `TX FEE2 fe-ea-20-05-fa`
-   - `TX FEE2 fe-ea-20-05-29` -> `RX FEE3 fe-ea-20-06-29-07`
+6. Post-transfer activation (sent ~1 s after OK reply):
+   - `TX FEE2 fe-ea-20-0a-b4-11-63-82-00-00` - `0xB4 0x11`: register uploaded face metadata (`63-82-00-00` likely store face ID `0x00008263`, unverified). Skipping it means the watch never registers the slot.
+   - `TX FEE2 fe-ea-20-06-19-07` - `0x19`: switch active face to slot `0x07`
+   - `TX FEE2 fe-ea-20-05-fa` - `0xFA`: post-switch trigger/query; exact meaning unverified, mirrored from the official app
+   - `TX FEE2 fe-ea-20-05-29` -> `RX FEE3 fe-ea-20-06-29-07` - `0x29`: query current face; reply `07` confirms slot `0x07` is active
 
 **Supported `0x74` format versions:**
 - `0x0023`: 16-byte header, `N×83+18` element table ending in `01 23`, background + telemetry + time digits (`store_face_0.bin`, `store_face_1.bin`, `minimal_face_fixed.bin`)
@@ -102,7 +102,7 @@ python tools/render_preview.py faces/minimal_face_fixed.bin out.preview.png
 # 4. Dry-run upload simulation (no Bluetooth)
 python tools/p86_cli.py upload faces/minimal_face_fixed.bin
 
-# 5. Live upload to slot 7 (file must pass verify_face.py AND be in ALLOWED in p86_store_v4.py)
+# 5. Live upload to slot 7 (file must pass verify_face.py AND be in ALLOWED in p86_store.py)
 python tools/p86_cli.py upload faces/store_face_0.bin --live
 ```
 

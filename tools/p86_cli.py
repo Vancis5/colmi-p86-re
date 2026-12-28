@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
-UPLOADER = BASE / "p86_store_v4.py"
+UPLOADER = BASE / "p86_store.py"
 
 
 def patch_minimal(src: Path, dst: Path, twotone: bool = False) -> None:
