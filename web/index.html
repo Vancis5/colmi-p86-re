@@ -30,19 +30,46 @@
     />
     <meta name="twitter:image" content="/og-image.png" />
 
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Schibsted+Grotesk:wght@400;500;600;700&family=Unbounded:wght@700&display=swap"
-      rel="stylesheet"
-    />
+    <script>
+      window.__IS_PHONE__ =
+        /Mobi|Android|iPhone|iPod/i.test(navigator.userAgent) ||
+        window.matchMedia('(max-width: 767px)').matches;
+      if (!window.__IS_PHONE__) {
+        [
+          ['preconnect', 'https://fonts.googleapis.com'],
+          ['preconnect', 'https://fonts.gstatic.com', true],
+          [
+            'stylesheet',
+            'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Schibsted+Grotesk:wght@400;500;600;700&family=Unbounded:wght@700&display=swap',
+          ],
+        ].forEach(([rel, href, cross]) => {
+          const el = document.createElement('link');
+          el.rel = rel;
+          el.href = href;
+          if (cross) el.crossOrigin = '';
+          document.head.appendChild(el);
+        });
+      }
+    </script>
   </head>
   <body style="margin:0;background:#0d1117">
     <div
       id="curtain"
       aria-hidden="true"
-      style="position:fixed;inset:0;z-index:9999;background:#0d1117;opacity:1;transition:opacity 0.6s ease;pointer-events:all"
+      style="position:fixed;inset:0;z-index:9999;background:#0d1117;opacity:1;transition:opacity 0.6s ease;pointer-events:all;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;text-align:center"
     ></div>
+    <script>
+      if (window.__IS_PHONE__) {
+        const c = document.getElementById('curtain');
+        c.removeAttribute('aria-hidden');
+        const p = document.createElement('p');
+        p.textContent =
+          'open this on your computer. im too lazy to put this on mobile, its not for mobile anyway since itll need python and shit';
+        p.style.cssText =
+          'margin:0;max-width:34ch;color:#e6edf3;font:400 clamp(0.95rem,0.85rem + 1vw,1.15rem)/1.5 system-ui,-apple-system,sans-serif';
+        c.appendChild(p);
+      }
+    </script>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
