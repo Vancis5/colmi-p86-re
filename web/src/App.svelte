@@ -533,7 +533,22 @@
 
     runBuild();
 
+    // Fade out initial opaque curtain once app is mounted & fonts are ready
+    const liftCurtain = () => {
+      const curtain = document.getElementById('curtain');
+      if (!curtain || curtain.dataset.lifted) return;
+      curtain.dataset.lifted = '1';
+      curtain.style.opacity = '0';
+      curtain.style.pointerEvents = 'none';
+      setTimeout(() => curtain.remove(), 650);
+    };
+    const fallbackTimer = setTimeout(liftCurtain, 1200);
+    document.fonts?.ready.then(() => {
+      requestAnimationFrame(() => requestAnimationFrame(liftCurtain));
+    });
+
     return () => {
+      clearTimeout(fallbackTimer);
       ro.disconnect();
       if (dotRaf) cancelAnimationFrame(dotRaf);
       document.removeEventListener('click', onDocClick);

@@ -37,7 +37,12 @@
       rel="stylesheet"
     />
   </head>
-  <body>
+  <body style="margin:0;background:#0d1117">
+    <div
+      id="curtain"
+      aria-hidden="true"
+      style="position:fixed;inset:0;z-index:9999;background:#0d1117;opacity:1;transition:opacity 0.6s ease;pointer-events:all"
+    ></div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
