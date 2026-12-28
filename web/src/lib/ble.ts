@@ -56,7 +56,7 @@ export async function flashFaceBle(data: Uint8Array, cb: FlashCallbacks): Promis
   cb.onLog(`Gatekeeper PASS: ver=0x${report.ver.toString(16)} | ${report.size} B | CRC=0x${report.crc16.toString(16).toUpperCase()}`);
 
   const device = await navigator.bluetooth.requestDevice({
-    filters: [{ services: [SVC_FEEA] }],
+    acceptAllDevices: true,
     optionalServices: [SVC_FEEA],
   });
   cb.onLog(`Connecting to ${device.name || device.id}...`);
