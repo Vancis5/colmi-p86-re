@@ -13,6 +13,7 @@ bugreport*.zip
 *.cfa
 *.cfa.curf
 btsnoop*.log
+moy_logs/
 
 # Python
 __pycache__/
