@@ -17,7 +17,7 @@ import sys
 import zlib
 from pathlib import Path
 
-SUPPORTED_VERSIONS = frozenset({0x0002, 0x0004, 0x0007, 0x0009, 0x001A, 0x0023})
+SUPPORTED_VERSIONS = frozenset({0x0002, 0x0004, 0x0007, 0x0009, 0x000A, 0x000D, 0x001A, 0x0023})
 MAX_SLOT7_BYTES = 400_000  # conservative ceiling (largest captured store face: 335,868 B)
 CHUNK_SIZE = 10240
 
@@ -124,8 +124,10 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
     ver, _res, prev_off, prev_w, prev_h, elem_off, elem_len = struct.unpack_from("<HHIHHHH", b, 0)
     if ver not in SUPPORTED_VERSIONS:
         raise ValueError(f"unsupported watch face version 0x{ver:04x} (allowed: {sorted(hex(v) for v in SUPPORTED_VERSIONS)})")
-    if elem_off != 0x10:
-        raise ValueError(f"elem_off=0x{elem_off:x} != 0x10")
+    if elem_off not in (0x00, 0x10):
+        raise ValueError(f"elem_off=0x{elem_off:x} not in (0x00, 0x10)")
+    if elem_off == 0x00 and elem_len != 0x10:
+        raise ValueError(f"pure-analog elem_off=0x00 expects elem_len=0x10, got 0x{elem_len:x}")
     if prev_w != 200 or prev_h != 243:
         raise ValueError(f"unexpected preview dims {prev_w}x{prev_h} (expected 200x243)")
     if not (elem_off + elem_len < prev_off < len(b)):
@@ -143,36 +145,41 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
             raise ValueError(f"{label} conflicting dims at 0x{aoff:x}")
         assets.setdefault(aoff, (aw, ah, label))
 
-    pos = elem_off
-    if b[pos : pos + 2] != b"\x01\x01":
-        if ver == 0x001A and b[pos : pos + 4] == b"\x00\x02\x00\x00":
-            pos += 4
-        else:
-            raise ValueError(f"unexpected element table prefix at 0x{pos:x}: {b[pos:pos+4].hex('-')}")
-    while b[pos : pos + 2] == b"\x01\x01":
-        g = len(groups)
-        pos += 3
-        entries = []
-        for d in range(10):
-            aoff, aw, ah = struct.unpack_from("<IHH", b, pos)
-            _reg_asset(aoff, aw, ah, f"g{g}[{d}]", elem_off + elem_len)
-            entries.append((aoff, aw, ah))
-            pos += 8
-        groups.append(entries)
-    n_groups = len(groups)
-    if n_groups == 0:
-        raise ValueError("no digit groups found in element table")
-
     seen_types: set[int] = set()
-    if ver == 0x0023:
-        if b[pos : pos + 4] != b"\x00\x00\x01\x23" or b[pos + 8 : pos + 14] != b"\x01\x00\x01\x00\x01\x00":
-            raise ValueError(f"invalid v0x0023 container header at 0x{pos:x}: {b[pos:pos+18].hex('-')}")
-        seen_types.add(0x23)
-        pos += 12  # skip 00-00 + 01-23 <u32> 01-00 01-00; now at 01-00 bg marker
+    if elem_off == 0x00:
+        # Pure analog face (0 digit groups): widget stream starts at 0x10 with 01-00 bg
+        pos = 0x10
+        n_groups = 0
     else:
-        if b[pos : pos + 4] != b"\x00\x00\x01\x00":
-            raise ValueError(f"expected 00-00-01-00 bg marker at 0x{pos:x}, got {b[pos:pos+4].hex('-')}")
-        pos += 2  # skip 00-00; now at 01-00 bg marker
+        pos = elem_off
+        if b[pos : pos + 2] != b"\x01\x01":
+            if ver == 0x001A and b[pos : pos + 4] == b"\x00\x02\x00\x00":
+                pos += 4
+            else:
+                raise ValueError(f"unexpected element table prefix at 0x{pos:x}: {b[pos:pos+4].hex('-')}")
+        while b[pos : pos + 2] == b"\x01\x01":
+            g = len(groups)
+            pos += 3
+            entries = []
+            for d in range(10):
+                aoff, aw, ah = struct.unpack_from("<IHH", b, pos)
+                _reg_asset(aoff, aw, ah, f"g{g}[{d}]", elem_off + elem_len)
+                entries.append((aoff, aw, ah))
+                pos += 8
+            groups.append(entries)
+        n_groups = len(groups)
+        if n_groups == 0:
+            raise ValueError("no digit groups found in element table")
+
+        if ver == 0x0023:
+            if b[pos : pos + 4] != b"\x00\x00\x01\x23" or b[pos + 8 : pos + 14] != b"\x01\x00\x01\x00\x01\x00":
+                raise ValueError(f"invalid v0x0023 container header at 0x{pos:x}: {b[pos:pos+18].hex('-')}")
+            seen_types.add(0x23)
+            pos += 12  # skip 00-00 + 01-23 <u32> 01-00 01-00; now at 01-00 bg marker
+        else:
+            if b[pos : pos + 4] != b"\x00\x00\x01\x00":
+                raise ValueError(f"expected 00-00-01-00 bg marker at 0x{pos:x}, got {b[pos:pos+4].hex('-')}")
+            pos += 2  # skip 00-00; now at 01-00 bg marker
 
     if b[pos : pos + 2] != b"\x01\x00":
         raise ValueError(f"expected 01-00 bg marker at 0x{pos:x}, got {b[pos:pos+2].hex('-')}")
@@ -191,7 +198,7 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
     while pos < bg_off:
         rem = b[pos:bg_off]
         if all(x == 0 for x in rem):
-            if len(rem) > 4:
+            if len(rem) > 8:
                 raise ValueError(f"excessive zero padding ({len(rem)} B) before bg at 0x{pos:x}")
             break
         if ver == 0x0023 and rem.endswith(V23_TRAILER) and all(x == 0 for x in rem[: -len(V23_TRAILER)]):
@@ -203,7 +210,16 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
         wtype = b[pos + 1]
         seen_types.add(wtype)
         pos += 2
-        if wtype == 0x02:  # 4-digit clock (32 B)
+        if wtype == 0x00:  # Static overlay image layer (12 B)
+            if pos + 12 > bg_off:
+                raise ValueError(f"truncated overlay_00 at 0x{pos:x}")
+            ox, oy, aoff, aw, ah = struct.unpack_from("<HHIHH", b, pos)
+            if ox + aw > 368 or oy + ah > 448:
+                raise ValueError(f"overlay_00 at ({ox},{oy}) size {aw}x{ah} leaves 368x448 screen")
+            _reg_asset(aoff, aw, ah, f"overlay_{pos:x}", data_start)
+            widgets.append(("overlay_00", ox, oy, aoff))
+            pos += 12
+        elif wtype == 0x02:  # 4-digit clock (32 B)
             if pos + 32 > bg_off:
                 raise ValueError(f"truncated clock_02 at 0x{pos:x}")
             idx = b[pos : pos + 4]
@@ -264,6 +280,17 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
                 raise ValueError(f"counter_09 unexpected trailing bytes: {b[pos+6:pos+15].hex('-')}")
             widgets.append(("counter_09", gid, cx, cy))
             pos += 15
+        elif wtype == 0x0A:  # Analog clock hand (17 B: hand_id, x, y, off, w, h, ffffffff)
+            if pos + 17 > bg_off:
+                raise ValueError(f"truncated hand_0a at 0x{pos:x}")
+            hid, hx, hy, aoff, aw, ah, tail = struct.unpack_from("<BHHIHHI", b, pos)
+            if hid not in (0, 1, 2) or tail != 0xFFFFFFFF:
+                raise ValueError(f"hand_0a invalid hand_id={hid} or tail=0x{tail:08x} at 0x{pos:x}")
+            if hx + aw > 368 or hy + ah > 448:
+                raise ValueError(f"hand_0a[{hid}] at ({hx},{hy}) size {aw}x{ah} leaves 368x448 screen")
+            _reg_asset(aoff, aw, ah, f"hand[{hid}]", data_start)
+            widgets.append(("hand_0a", hid, hx, hy, aoff))
+            pos += 17
         elif wtype in (0x0D, 0x0F, 0x18):  # 2-digit Month / Day / Seconds (10 B)
             if pos + 10 > bg_off:
                 raise ValueError(f"truncated pair_0x{wtype:02x} at 0x{pos:x}")
@@ -404,6 +431,10 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
                 _blend(canvas, decoded[w[3][0][0]], w[1], w[2])
             elif w[0] == "weekday_04":
                 _blend(canvas, decoded[w[3][2][0]], w[1], w[2])
+            elif w[0] == "hand_0a":
+                _blend(canvas, decoded[w[4]], w[2], w[3])
+            elif w[0] == "overlay_00":
+                _blend(canvas, decoded[w[3]], w[1], w[2])
             elif w[0] == "clock_02":
                 tgroups, txy = w[1], w[2]
                 for i, digit in enumerate((1, 2, 3, 4)):
