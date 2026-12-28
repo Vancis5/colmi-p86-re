@@ -4,4 +4,12 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [svelte(), tailwindcss()],
+  server: {
+    port: 5175,
+    strictPort: true,
+    watch: {
+      usePolling: true,
+      interval: 150,
+    },
+  },
 });
