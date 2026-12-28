@@ -208,7 +208,7 @@
     fontSize: 136,
     hourColor: '#f4f4f5',
     minColor: '#f59e0b',
-    digitW: 103,
+    digitW: 136,
     digitH: 144,
     hourY: 92,
     minY: 226,
@@ -897,10 +897,10 @@
               <input
                 type="range"
                 min="64"
-                max="130"
+                max="160"
                 bind:value={cfg.digitW}
                 oninput={markEdited}
-                style="--slider-progress: {pct(cfg.digitW, 64, 130)}"
+                style="--slider-progress: {pct(cfg.digitW, 64, 160)}"
                 class="range-slider"
               />
             </label>

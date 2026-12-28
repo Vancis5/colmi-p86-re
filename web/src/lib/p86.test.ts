@@ -5,7 +5,17 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
-import { createBuildCoordinator, type BuildOutput, type TwoToneConfig } from './builder.ts';
+import {
+  computeClockCoords,
+  createBuildCoordinator,
+  DIGIT_PAD,
+  fitDigitLayout,
+  SCREEN_H,
+  SCREEN_W,
+  type BuildOutput,
+  type DigitMetrics,
+  type TwoToneConfig,
+} from './builder.ts';
 import { compileFace, decompileFace } from './compiler.ts';
 import { generateFlasherScript } from './flasher.ts';
 import { simulateWatch } from './verifier.ts';
@@ -190,4 +200,62 @@ test('export rebuilds changed config without pressing Compile, verifies, and dro
     throw new Error('simulated verifier failure');
   });
   await assert.rejects(() => failCoord.run(makeCfg('#00ff88')), /simulated verifier failure/);
+});
+
+test('fitDigitLayout sizes cells from widest digit across 0-9 with padding and keeps all 10 digits on screen', () => {
+  // Chunky wide font proportions (e.g. Unbounded 700): 0/8/6/9 wider than digitW=103
+  const widthRatio: Record<string, number> = {
+    '0': 0.96,
+    '1': 0.58,
+    '2': 0.88,
+    '3': 0.88,
+    '4': 0.92,
+    '5': 0.88,
+    '6': 0.94,
+    '7': 0.84,
+    '8': 0.95,
+    '9': 0.94,
+  };
+  const measureChunky = (size: number, ch: string): DigitMetrics => {
+    const w = size * widthRatio[ch];
+    return { left: w * 0.52, right: w * 0.48, ascent: size * 0.76, descent: size * 0.04 };
+  };
+
+  const base = { fontSize: 136, digitW: 103, digitH: 144, digitGap: 14, hourY: 92, minY: 226 };
+  const layout = fitDigitLayout(base, measureChunky);
+
+  // Keeps full fontSize and expands cellW past 103 to fit widest digit ('0') + padding
+  assert.equal(layout.fontSize, 136);
+  assert.ok(layout.cellW >= Math.ceil(136 * 0.96) + DIGIT_PAD * 2, `cellW=${layout.cellW} too narrow for '0'`);
+  assert.ok(layout.cellH >= 144);
+
+  // Every single digit 0-9 must fit strictly inside cellW x cellH with DIGIT_PAD margin
+  for (let d = 0; d < 10; d++) {
+    const m = measureChunky(layout.fontSize, String(d));
+    const x = layout.cellW / 2 + (m.left - m.right) / 2;
+    const y = (layout.cellH + layout.maxAscent - layout.maxDescent) / 2;
+    assert.ok(x - m.left >= DIGIT_PAD - 0.5, `digit ${d} clipped on left`);
+    assert.ok(x + m.right <= layout.cellW - DIGIT_PAD + 0.5, `digit ${d} clipped on right`);
+    assert.ok(y - m.ascent >= DIGIT_PAD - 0.5, `digit ${d} clipped on top`);
+    assert.ok(y + m.descent <= layout.cellH - DIGIT_PAD + 0.5, `digit ${d} clipped on bottom`);
+  }
+
+  const xy = computeClockCoords(base, layout.cellW);
+  for (let i = 0; i < 4; i++) {
+    assert.ok(xy[i * 2] >= 0 && xy[i * 2] + layout.cellW <= SCREEN_W, `slot ${i} leaves screen X`);
+    assert.ok(xy[i * 2 + 1] >= 0 && xy[i * 2 + 1] + layout.cellH <= SCREEN_H, `slot ${i} leaves screen Y`);
+  }
+
+  // Ultra-wide font exceeding half-screen clamps cellW and scales fontSize down so 0-9 still never clip
+  const measureUltraWide = (size: number, ch: string): DigitMetrics => {
+    const w = size * (ch === '0' ? 1.4 : 1.1);
+    return { left: w / 2, right: w / 2, ascent: size * 0.8, descent: size * 0.05 };
+  };
+  const clamped = fitDigitLayout({ ...base, fontSize: 160 }, measureUltraWide);
+  assert.equal(clamped.cellW, Math.floor((SCREEN_W - base.digitGap) / 2));
+  assert.ok(clamped.fontSize < 160, 'ultra-wide font should scale down after hitting screen limit');
+  for (let d = 0; d < 10; d++) {
+    const m = measureUltraWide(clamped.fontSize, String(d));
+    assert.ok(m.left + m.right <= clamped.cellW - DIGIT_PAD * 2 + 0.5, `ultra-wide digit ${d} clipped`);
+  }
 });
