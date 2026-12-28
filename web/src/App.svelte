@@ -235,6 +235,8 @@
   let flashing = $state(false);
   let flashPct = $state(0);
   let bleLogs = $state<string[]>([]);
+  let logOpen = $state(false);
+  let notice = $state<string | null>(null);
 
   let activeBin = $derived(inspectResult ? inspectResult.bin : buildResult?.bin ?? null);
   let activeReport = $derived(inspectResult ? inspectResult.report : buildResult?.report ?? null);
@@ -307,12 +309,14 @@
     inspectResult = null;
     inspectError = null;
     buildError = null;
+    notice = null;
     building = true;
     try {
       buildResult = await buildTwoToneFace(cfg);
     } catch (e) {
       buildResult = null;
       buildError = e instanceof Error ? e.message : String(e);
+      logOpen = true;
     } finally {
       building = false;
     }
@@ -353,6 +357,7 @@
     if (!file) return;
     inspectError = null;
     inspectResult = null;
+    notice = null;
     try {
       const bin = new Uint8Array(await file.arrayBuffer());
       const report = simulateWatch(bin);
@@ -360,6 +365,7 @@
       inspectResult = { name: file.name, report, sha256, bin };
     } catch (e) {
       inspectError = `${file.name}: ${e instanceof Error ? e.message : String(e)}`;
+      logOpen = true;
     }
     input.value = '';
   }
@@ -391,13 +397,19 @@
     flashing = true;
     flashPct = 0;
     bleLogs = [];
+    notice = null;
     try {
       await flashFaceBle(activeBin, {
         onLog: (m) => (bleLogs = [...bleLogs, m]),
         onProgress: (p) => (flashPct = p),
       });
     } catch (e) {
-      bleLogs = [...bleLogs, `ERROR: ${e instanceof Error ? e.message : String(e)}`];
+      const raw = e instanceof Error ? e.message : String(e);
+      bleLogs = [...bleLogs, `ERROR: ${raw}`];
+      const cancelled =
+        (e instanceof DOMException && e.name === 'NotFoundError') ||
+        /requestDevice\(\)|User cancelled|No device selected/i.test(raw);
+      notice = cancelled ? 'No watch picked. Hit Flash to try again.' : raw;
     } finally {
       flashing = false;
     }
@@ -889,11 +901,12 @@
 
     <!-- Pinned action dock -->
     <div class="dock">
-      <details
-        class={['verify-details', activeError && 'is-error', !activeError && !activeReport && 'is-idle']}
-        open={Boolean(activeError)}
+      <div
+        class={['dock-status', activeError && 'is-error', !activeError && !activeReport && 'is-idle']}
+        role="status"
+        aria-live="polite"
       >
-        <summary>
+        <span class="dock-status-label">
           {#if building}
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-6.219-8.56" />
@@ -905,9 +918,9 @@
               <path d="M12 17h.01" />
               <circle cx="12" cy="12" r="9" />
             </svg>
-            <span>Verification rejected</span>
+            <span>Verification failed</span>
           {:else if activeReport && activeSha}
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M20 6 9 17l-5-5" />
             </svg>
             <span>Verified, safe to flash</span>
@@ -917,46 +930,42 @@
             </svg>
             <span>Not yet verified</span>
           {/if}
+        </span>
 
-          <svg
-            class="chev"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="m6 9 6 6 6-6" />
-          </svg>
-        </summary>
-
-        {#if activeError}
-          <p class="verify-meta" style="color: var(--danger)">{activeError}</p>
-        {:else if activeReport && activeSha}
-          <p class="verify-meta">
-            Version 0x{activeReport.ver.toString(16).padStart(4, '0')},
-            {activeReport.size.toLocaleString()} B ({activeReport.chunks} chunks),
-            {activeReport.groups} groups, {activeReport.uniqueSprites} sprites,
-            CRC-16 0x{activeReport.crc16.toString(16).toUpperCase().padStart(4, '0')},
-            SHA-256 {activeSha.slice(0, 12)}…
-          </p>
-        {:else}
-          <p class="verify-meta">Click “Compile and verify” to build and validate the binary.</p>
+        {#if !building && !activeError && activeReport && activeSha}
+          <span class="dock-status-meta">
+            {activeReport.size.toLocaleString()} B · CRC 0x{activeReport.crc16.toString(16).toUpperCase().padStart(4, '0')}
+          </span>
         {/if}
-      </details>
+      </div>
 
-      <div class="row">
+      {#if notice}
+        <p class="dock-notice" role="status">{notice}</p>
+      {/if}
+
+      <div class="grid-2 dock-primary-row">
         <button
           type="button"
-          class="btn btn-go"
+          class="btn btn-flash"
           disabled={!activeBin || !activeReport || flashing}
           onclick={handleFlash}
         >
           {flashing ? `Flashing ${flashPct}%…` : 'Flash to P86'}
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-flasher"
+          disabled={!activeBin || !activeReport || !activeSha}
+          onclick={downloadFlasher}
+        >
+          Download flasher
+        </button>
+      </div>
+
+      <div class="grid-2 dock-actions">
+        <button type="button" class="btn" disabled={building} onclick={runBuild}>
+          {building ? 'Compiling…' : 'Compile and verify'}
         </button>
 
         <button
@@ -969,35 +978,53 @@
         </button>
       </div>
 
-      <div class="row">
-        <button
-          type="button"
-          class="btn"
-          style="flex: 1"
-          disabled={!activeBin || !activeReport || !activeSha}
-          onclick={downloadFlasher}
-        >
-          Download flasher
-        </button>
-      </div>
-
-      <div class="row">
-        <button type="button" class="btn" disabled={building} onclick={runBuild}>
-          {building ? 'Compiling…' : 'Compile and verify'}
-        </button>
-
-        <label class="btn">
+      <div class="dock-links">
+        <label class="dock-link">
           Verify existing .bin
           <input type="file" accept=".bin" onchange={onBinInspect} class="hidden" />
         </label>
+
+        <button
+          type="button"
+          class="dock-link dock-log-toggle"
+          aria-expanded={logOpen}
+          aria-controls="dock-log"
+          onclick={() => (logOpen = !logOpen)}
+        >
+          <span>{logOpen ? 'Hide log' : 'Show log'}</span>
+          <svg
+            class="dock-log-chev"
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M7 10l5 5 5-5z" />
+          </svg>
+        </button>
       </div>
 
-      {#if flashing || bleLogs.length > 0}
-        <div class="ble-log">
-          {#if flashing}
-            <div class="ble-progress">
-              <div class="ble-progress-bar" style="width: {flashPct}%"></div>
+      {#if flashing}
+        <div class="ble-progress">
+          <div class="ble-progress-bar" style="width: {flashPct}%"></div>
+        </div>
+      {/if}
+
+      {#if logOpen}
+        <div id="dock-log" class="ble-log">
+          {#if activeError}
+            <div style="color: var(--danger)">{activeError}</div>
+          {:else if activeReport && activeSha}
+            <div>
+              Version 0x{activeReport.ver.toString(16).padStart(4, '0')},
+              {activeReport.size.toLocaleString()} B ({activeReport.chunks} chunks),
+              {activeReport.groups} groups, {activeReport.uniqueSprites} sprites,
+              CRC-16 0x{activeReport.crc16.toString(16).toUpperCase().padStart(4, '0')},
+              SHA-256 {activeSha.slice(0, 12)}…
             </div>
+          {:else}
+            <div>No verified binary yet.</div>
           {/if}
           {#each bleLogs as line}
             <div>{line}</div>

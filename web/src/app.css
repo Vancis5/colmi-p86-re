@@ -628,58 +628,124 @@ details[open] .chev {
   backdrop-filter: blur(8px) saturate(140%);
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   color: var(--text);
-  padding: 18px 28px 22px;
+  padding: 16px 28px 20px;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.verify-details {
-  font-size: 13px;
-  color: #c5cfdb;
-}
-
-.verify-details summary {
-  list-style: none;
+.dock-status {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  font-size: 14px;
-  font-weight: 500;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 22px;
+  font-size: 13.5px;
   color: var(--success);
-  cursor: pointer;
-  user-select: none;
 }
 
-.verify-details summary::-webkit-details-marker {
-  display: none;
-}
-
-.verify-details summary .chev {
-  margin-left: auto;
-  color: #c5cfdb;
-}
-
-.verify-details.is-error summary {
+.dock-status.is-error {
   color: var(--danger);
 }
 
-.verify-details.is-idle summary {
+.dock-status.is-idle {
   color: var(--muted);
 }
 
-.verify-meta {
-  margin: 8px 0 2px;
-  padding: 10px 12px;
+.dock-status-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.dock-status-meta {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dock-notice {
+  margin: 0;
+  padding: 10px 14px;
   border-radius: 8px;
-  background: rgba(13, 17, 23, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: #c5cfdb;
-  word-break: break-word;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.16);
+  color: #f5b942;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.dock-primary-row {
+  gap: 10px;
+}
+
+.btn-flash {
+  width: 100%;
+  min-height: 48px;
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+  font-size: 14px;
+}
+
+.btn-flasher {
+  width: 100%;
+  min-height: 48px;
+  font-size: 14px;
+}
+
+.btn-flash:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: #ffffff;
+}
+
+.dock-actions {
+  gap: 10px;
+}
+
+.dock-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+.dock-link {
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: color 0.14s ease;
+  user-select: none;
+}
+
+.dock-link:hover {
+  color: var(--text);
+}
+
+.dock-link:focus-visible,
+.dock-link:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.dock-log-chev {
+  transition: transform 0.18s ease;
+}
+
+.dock-log-toggle[aria-expanded="true"] .dock-log-chev {
+  transform: rotate(180deg);
 }
 
 .ble-log {
@@ -693,6 +759,7 @@ details[open] .chev {
   color: var(--muted);
   max-height: 120px;
   overflow-y: auto;
+  word-break: break-word;
 }
 
 .ble-progress {
@@ -701,7 +768,6 @@ details[open] .chev {
   border-radius: 999px;
   background: #2f3b4d;
   overflow: hidden;
-  margin-bottom: 8px;
 }
 
 .ble-progress-bar {
