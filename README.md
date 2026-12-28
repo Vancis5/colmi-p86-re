@@ -46,6 +46,14 @@ what got me out: hold the power button to reboot, then install an official face 
 - hosting: cloudflare pages (`web/wrangler.jsonc`)
 - cli & re tooling: python 3 stdlib (+ [bleak](https://github.com/hbldh/bleak) for live windows winrt ble)
 
+## web bluetooth note
+
+web bluetooth only works in chromium browsers (chrome, edge, brave — not firefox or safari) over https or `localhost`
+
+- **brave** disables web bluetooth on windows/macos (the flag only applies to linux) — use **chrome** or **edge** instead
+- **chrome / edge**: if blocked, check `chrome://settings/content/bluetoothDevices` (or `edge://...`) and allow sites to ask to connect
+- disconnect the watch from your phone (close colmi fit) before flashing
+
 ## web studio local dev
 
 ```sh
