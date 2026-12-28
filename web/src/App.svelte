@@ -12,6 +12,101 @@
   import { simulateWatch, type VerifyReport } from './lib/verifier.ts';
   import { sha256Hex } from './lib/rle.ts';
 
+  type GoogleFont = { name: string; weight: number; group: string };
+
+  const GOOGLE_FONTS: GoogleFont[] = [
+    // Geometric / Modern Sans (12)
+    { name: 'Inter', weight: 600, group: 'Sans' },
+    { name: 'Space Grotesk', weight: 700, group: 'Sans' },
+    { name: 'Plus Jakarta Sans', weight: 700, group: 'Sans' },
+    { name: 'DM Sans', weight: 700, group: 'Sans' },
+    { name: 'Outfit', weight: 600, group: 'Sans' },
+    { name: 'Sora', weight: 600, group: 'Sans' },
+    { name: 'Syne', weight: 700, group: 'Sans' },
+    { name: 'Manrope', weight: 700, group: 'Sans' },
+    { name: 'Montserrat', weight: 700, group: 'Sans' },
+    { name: 'Poppins', weight: 600, group: 'Sans' },
+    { name: 'Rubik', weight: 600, group: 'Sans' },
+    { name: 'Work Sans', weight: 600, group: 'Sans' },
+    // Condensed / Tall Watch (10)
+    { name: 'Bebas Neue', weight: 400, group: 'Condensed' },
+    { name: 'Oswald', weight: 600, group: 'Condensed' },
+    { name: 'Barlow Condensed', weight: 700, group: 'Condensed' },
+    { name: 'Antonio', weight: 700, group: 'Condensed' },
+    { name: 'Big Shoulders Display', weight: 700, group: 'Condensed' },
+    { name: 'Fjalla One', weight: 400, group: 'Condensed' },
+    { name: 'Staatliches', weight: 400, group: 'Condensed' },
+    { name: 'Teko', weight: 600, group: 'Condensed' },
+    { name: 'Anton', weight: 400, group: 'Condensed' },
+    { name: 'Archivo Narrow', weight: 700, group: 'Condensed' },
+    // Display / Sci-Fi / Retro (10)
+    { name: 'Orbitron', weight: 700, group: 'Display' },
+    { name: 'Chakra Petch', weight: 700, group: 'Display' },
+    { name: 'Oxanium', weight: 700, group: 'Display' },
+    { name: 'Russo One', weight: 400, group: 'Display' },
+    { name: 'Audiowide', weight: 400, group: 'Display' },
+    { name: 'Michroma', weight: 400, group: 'Display' },
+    { name: 'Righteous', weight: 400, group: 'Display' },
+    { name: 'Bungee', weight: 400, group: 'Display' },
+    { name: 'Black Ops One', weight: 400, group: 'Display' },
+    { name: 'Wallpoet', weight: 400, group: 'Display' },
+    // Monospace / Pixel (8)
+    { name: 'JetBrains Mono', weight: 700, group: 'Mono & Pixel' },
+    { name: 'Space Mono', weight: 700, group: 'Mono & Pixel' },
+    { name: 'IBM Plex Mono', weight: 600, group: 'Mono & Pixel' },
+    { name: 'Roboto Mono', weight: 600, group: 'Mono & Pixel' },
+    { name: 'Major Mono Display', weight: 400, group: 'Mono & Pixel' },
+    { name: 'VT323', weight: 400, group: 'Mono & Pixel' },
+    { name: 'Silkscreen', weight: 400, group: 'Mono & Pixel' },
+    { name: 'Press Start 2P', weight: 400, group: 'Mono & Pixel' },
+    // Serif / Editorial (6)
+    { name: 'Playfair Display', weight: 700, group: 'Serif' },
+    { name: 'Fraunces', weight: 700, group: 'Serif' },
+    { name: 'Instrument Serif', weight: 400, group: 'Serif' },
+    { name: 'DM Serif Display', weight: 400, group: 'Serif' },
+    { name: 'Cormorant Garamond', weight: 700, group: 'Serif' },
+    { name: 'Bodoni Moda', weight: 700, group: 'Serif' },
+    // Rounded / Heavy (4)
+    { name: 'Unbounded', weight: 700, group: 'Rounded & Heavy' },
+    { name: 'Fredoka', weight: 600, group: 'Rounded & Heavy' },
+    { name: 'Comfortaa', weight: 700, group: 'Rounded & Heavy' },
+    { name: 'Alfa Slab One', weight: 400, group: 'Rounded & Heavy' },
+  ];
+
+  const FONT_GROUPS = [...new Set(GOOGLE_FONTS.map((f) => f.group))];
+  const loadedFonts = new Set<string>();
+
+  async function selectGoogleFont(name: string) {
+    const font = GOOGLE_FONTS.find((f) => f.name === name);
+    if (!font) return;
+    selectedFont = name;
+    fontLoading = true;
+    const key = `${font.name}:${font.weight}`;
+    if (!loadedFonts.has(key)) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      const familyParam = encodeURIComponent(font.name).replace(/%20/g, '+');
+      link.href = `https://fonts.googleapis.com/css2?family=${familyParam}:wght@${font.weight}&display=swap`;
+      document.head.appendChild(link);
+      await new Promise<void>((resolve) => {
+        link.addEventListener('load', () => resolve(), { once: true });
+        link.addEventListener('error', () => resolve(), { once: true });
+      });
+      loadedFonts.add(key);
+    }
+    try {
+      await document.fonts.load(`${font.weight} 120px "${font.name}"`, '0123456789');
+    } catch {
+      // Fall back silently if font fails to load offline.
+    }
+    cfg.fontFamily = `"${font.name}", sans-serif`;
+    cfg.fontWeight = font.weight;
+    fontLoading = false;
+  }
+
+  let selectedFont = $state('');
+  let fontLoading = $state(false);
+
   const PRESETS: Record<string, Partial<TwoToneConfig>> = {
     'Two-Tone Minimal': {
       bgColor: '#000000',
@@ -70,6 +165,10 @@
   });
 
   let canvasEl: HTMLCanvasElement;
+  let watchEl: HTMLDivElement;
+  let pageEl: HTMLDivElement;
+  let watchX = $state(202);
+  let watchY = $state(302);
   let mockTime = $state('1234');
   let building = $state(false);
   let buildResult = $state<BuildOutput | null>(null);
@@ -89,12 +188,12 @@
   function applyPreset(name: string) {
     inspectResult = null;
     inspectError = null;
+    selectedFont = '';
     Object.assign(cfg, PRESETS[name]);
   }
 
   $effect(() => {
     if (!canvasEl) return;
-    // Touch all reactive config fields so canvas updates live
     void [
       cfg.bgColor,
       cfg.bgImage,
@@ -147,6 +246,7 @@
     const face = new FontFace(name, await file.arrayBuffer());
     await face.load();
     document.fonts.add(face);
+    selectedFont = '';
     cfg.fontFamily = `"${name}", sans-serif`;
   }
 
@@ -192,196 +292,277 @@
     }
   }
 
+  function updateWatchCenter() {
+    if (!watchEl || !pageEl) return;
+    const wr = watchEl.getBoundingClientRect();
+    const pr = pageEl.getBoundingClientRect();
+    watchX = Math.round(wr.left - pr.left + wr.width / 2);
+    watchY = Math.round(wr.top - pr.top + wr.height / 2);
+  }
+
   onMount(() => {
+    updateWatchCenter();
+    window.addEventListener('resize', updateWatchCenter);
     runBuild();
+    return () => window.removeEventListener('resize', updateWatchCenter);
   });
 </script>
 
-<main class="mx-auto max-w-5xl px-5 py-8">
-  <header class="mb-8 flex flex-wrap items-baseline justify-between gap-4 border-b border-zinc-800 pb-4">
-    <div>
-      <h1 class="text-xl font-semibold tracking-tight text-zinc-100">Colmi P86 Face Studio</h1>
-      <p class="text-xs text-zinc-400">368×448 · ver=0x0002 compiler · standalone read-back gatekeeper · Web Bluetooth 0x74</p>
+<div
+  bind:this={pageEl}
+  class="page-bg"
+  style="--watch-x: {watchX}px; --watch-y: {watchY}px;"
+>
+<!-- Top bar -->
+<header class="flex items-center justify-between px-8 py-10">
+  <h1 class="text-[20px] font-semibold tracking-tight text-[var(--text)]">Colmi P86 Face Studio</h1>
+  <p class="text-[13px] text-[var(--muted)]">368×448 · ver 0x0002 · Web Bluetooth 0x74</p>
+</header>
+
+<!-- Main 3-column grid -->
+<main class="grid grid-cols-[340px_1fr_320px] items-start gap-5 px-8 pb-8">
+  <!-- Left column: watch preview -->
+  <section class="flex flex-col items-center gap-4">
+    <div bind:this={watchEl} class="watch-bezel">
+      <canvas
+        bind:this={canvasEl}
+        width={SCREEN_W}
+        height={SCREEN_H}
+        class="h-full w-full"
+      ></canvas>
     </div>
-    <div class="flex gap-2">
-      {#each Object.keys(PRESETS) as name}
+
+    <div class="flex items-center gap-[6px]">
+      {#each ['1234', '1009', '0856', '2359'] as t}
         <button
-          onclick={() => applyPreset(name)}
-          class="rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-300 hover:border-zinc-700 hover:text-white"
+          onclick={() => (mockTime = t)}
+          class="btn font-mono text-[13px] {mockTime === t ? 'btn-light' : 'btn-time'}"
         >
+          {t.slice(0, 2)}:{t.slice(2)}
+        </button>
+      {/each}
+    </div>
+  </section>
+
+  <!-- Middle column: 1. Design -->
+  <section class="card">
+    <h2 class="text-[18px] font-semibold text-[var(--text)]">1. Design</h2>
+
+    <!-- Presets row -->
+    <div class="flex flex-wrap gap-2">
+      {#each Object.keys(PRESETS) as name}
+        <button onclick={() => applyPreset(name)} class="btn btn-outline">
           {name}
         </button>
       {/each}
     </div>
-  </header>
 
-  <div class="grid gap-8 md:grid-cols-[340px_1fr]">
-    <!-- Left: Watch bezel preview + gatekeeper readout -->
-    <section class="flex flex-col items-center gap-4">
-      <div class="rounded-[52px] border-[6px] border-zinc-800 bg-black p-2 shadow-2xl">
-        <canvas
-          bind:this={canvasEl}
-          width={SCREEN_W}
-          height={SCREEN_H}
-          class="h-[366px] w-[300px] rounded-[44px] bg-black"
-        ></canvas>
-      </div>
+    <!-- Color pickers row -->
+    <div class="flex flex-wrap gap-5">
+      <label class="flex items-center gap-3 cursor-pointer">
+        <input type="color" bind:value={cfg.hourColor} class="swatch-input" />
+        <span class="flex flex-col leading-tight">
+          <span class="text-[13px] text-[var(--muted)]">Hours (g0)</span>
+          <span class="font-mono text-[13px] text-[var(--text)]">{cfg.hourColor}</span>
+        </span>
+      </label>
 
-      <div class="flex items-center gap-2 text-xs text-zinc-400">
-        <span>Preview time:</span>
-        {#each ['1234', '1009', '0856', '2359'] as t}
-          <button
-            onclick={() => (mockTime = t)}
-            class="rounded border px-2 py-0.5 font-mono {mockTime === t
-              ? 'border-amber-500/60 bg-amber-500/10 text-amber-300'
-              : 'border-zinc-800 bg-zinc-900 text-zinc-400'}"
-          >
-            {t.slice(0, 2)}:{t.slice(2)}
-          </button>
-        {/each}
-      </div>
+      <label class="flex items-center gap-3 cursor-pointer">
+        <input type="color" bind:value={cfg.minColor} class="swatch-input" />
+        <span class="flex flex-col leading-tight">
+          <span class="text-[13px] text-[var(--muted)]">Minutes (g1)</span>
+          <span class="font-mono text-[13px] text-[var(--text)]">{cfg.minColor}</span>
+        </span>
+      </label>
 
-      <!-- Gatekeeper status card -->
-      <div class="w-full rounded-lg border border-zinc-800 bg-zinc-900/60 p-3.5 text-xs">
-        <div class="mb-2 flex items-center justify-between">
-          <span class="font-medium text-zinc-300">
-            Gatekeeper {inspectResult ? `(${inspectResult.name})` : '(built)'}
-          </span>
-          {#if activeReport && !buildError && !inspectError}
-            <span class="rounded bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-400">PASS</span>
-          {:else if buildError || inspectError}
-            <span class="rounded bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-rose-400">REJECTED</span>
-          {:else}
-            <span class="font-mono text-[11px] text-zinc-500">IDLE</span>
-          {/if}
-        </div>
+      <label class="flex items-center gap-3 cursor-pointer">
+        <input type="color" bind:value={cfg.bgColor} class="swatch-input" />
+        <span class="flex flex-col leading-tight">
+          <span class="text-[13px] text-[var(--muted)]">Background</span>
+          <span class="font-mono text-[13px] text-[var(--text)]">{cfg.bgColor}</span>
+        </span>
+      </label>
+    </div>
 
-        {#if buildError || inspectError}
-          <p class="font-mono text-rose-400">{buildError || inspectError}</p>
-        {:else if activeReport && activeSha}
-          <dl class="grid grid-cols-2 gap-y-1 font-mono text-[11px] text-zinc-400">
-            <dt>Version</dt><dd class="text-right text-zinc-200">0x{activeReport.ver.toString(16).padStart(4, '0')}</dd>
-            <dt>Size</dt><dd class="text-right text-zinc-200">{activeReport.size.toLocaleString()} B ({activeReport.chunks} chunks)</dd>
-            <dt>Sprites</dt><dd class="text-right text-zinc-200">{activeReport.groups} groups, {activeReport.uniqueSprites} sprites</dd>
-            <dt>CRC-16</dt><dd class="text-right text-zinc-200">0x{activeReport.crc16.toString(16).toUpperCase().padStart(4, '0')}</dd>
-            <dt>SHA-256</dt><dd class="truncate text-right text-zinc-300" title={activeSha}>{activeSha.slice(0, 14)}…</dd>
-          </dl>
+    <!-- Sliders 2-col grid -->
+    <div class="grid grid-cols-2 gap-x-6 gap-y-[14px]">
+      <label class="flex flex-col gap-1.5">
+        <span class="flex items-center justify-between text-[13px]">
+          <span class="text-[var(--muted)]">Font size</span>
+          <span class="font-mono text-[var(--text)]">{cfg.fontSize}px</span>
+        </span>
+        <input type="range" min="72" max="160" bind:value={cfg.fontSize} class="range-slider" />
+      </label>
+
+      <label class="flex flex-col gap-1.5">
+        <span class="flex items-center justify-between text-[13px]">
+          <span class="text-[var(--muted)]">Hours Y</span>
+          <span class="font-mono text-[var(--text)]">{cfg.hourY}</span>
+        </span>
+        <input type="range" min="16" max="180" bind:value={cfg.hourY} class="range-slider" />
+      </label>
+
+      <label class="flex flex-col gap-1.5">
+        <span class="flex items-center justify-between text-[13px]">
+          <span class="text-[var(--muted)]">Minutes Y</span>
+          <span class="font-mono text-[var(--text)]">{cfg.minY}</span>
+        </span>
+        <input type="range" min="160" max="300" bind:value={cfg.minY} class="range-slider" />
+      </label>
+
+      <label class="flex flex-col gap-1.5">
+        <span class="flex items-center justify-between text-[13px]">
+          <span class="text-[var(--muted)]">Digit W</span>
+          <span class="font-mono text-[var(--text)]">{cfg.digitW}</span>
+        </span>
+        <input type="range" min="64" max="130" bind:value={cfg.digitW} class="range-slider" />
+      </label>
+
+      <label class="flex flex-col gap-1.5">
+        <span class="flex items-center justify-between text-[13px]">
+          <span class="text-[var(--muted)]">Digit H</span>
+          <span class="font-mono text-[var(--text)]">{cfg.digitH}</span>
+        </span>
+        <input type="range" min="80" max="180" bind:value={cfg.digitH} class="range-slider" />
+      </label>
+
+      <label class="flex flex-col gap-1.5">
+        <span class="flex items-center justify-between text-[13px]">
+          <span class="text-[var(--muted)]">Gap</span>
+          <span class="font-mono text-[var(--text)]">{cfg.digitGap}px</span>
+        </span>
+        <input type="range" min="0" max="40" bind:value={cfg.digitGap} class="range-slider" />
+      </label>
+    </div>
+
+    <!-- Full-width file buttons -->
+    <div class="flex flex-col gap-3">
+      <div class="flex gap-2">
+        <label class="btn btn-outline w-full">
+          Add background image
+          <input type="file" accept="image/*" onchange={onBgUpload} class="hidden" />
+        </label>
+        {#if cfg.bgImage}
+          <button onclick={() => (cfg.bgImage = null)} class="btn btn-outline shrink-0">Clear</button>
         {/if}
       </div>
-    </section>
 
-    <!-- Right: Controls + Actions -->
-    <section class="flex flex-col gap-5">
-      <div class="grid gap-4 rounded-lg border border-zinc-800 bg-zinc-900/40 p-4 sm:grid-cols-2">
-        <label class="flex flex-col gap-1 text-xs text-zinc-400">
-          Hours color (g0)
-          <div class="flex items-center gap-2">
-            <input type="color" bind:value={cfg.hourColor} class="h-8 w-10 cursor-pointer rounded border border-zinc-700 bg-transparent" />
-            <input type="text" bind:value={cfg.hourColor} class="w-full rounded border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-xs text-zinc-200" />
-          </div>
-        </label>
+      <label class="btn btn-outline w-full">
+        Load .ttf / .otf
+        <input type="file" accept=".ttf,.otf,.woff2" onchange={onFontUpload} class="hidden" />
+      </label>
+    </div>
 
-        <label class="flex flex-col gap-1 text-xs text-zinc-400">
-          Minutes color (g1)
-          <div class="flex items-center gap-2">
-            <input type="color" bind:value={cfg.minColor} class="h-8 w-10 cursor-pointer rounded border border-zinc-700 bg-transparent" />
-            <input type="text" bind:value={cfg.minColor} class="w-full rounded border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-xs text-zinc-200" />
-          </div>
-        </label>
+    <!-- Font picker -->
+    <label class="flex flex-col gap-2">
+      <span class="flex items-center justify-between text-[13px] text-[var(--muted)]">
+        <span>Google Font ({GOOGLE_FONTS.length})</span>
+        {#if fontLoading}
+          <span class="font-mono text-[11px] text-[var(--accent)]">Loading…</span>
+        {/if}
+      </span>
+      <select
+        value={selectedFont}
+        onchange={(e) => selectGoogleFont((e.currentTarget as HTMLSelectElement).value)}
+        class="field-input cursor-pointer"
+      >
+        <option value="" disabled>Pick a font…</option>
+        {#each FONT_GROUPS as group}
+          <optgroup label={group}>
+            {#each GOOGLE_FONTS.filter((f) => f.group === group) as font}
+              <option value={font.name}>{font.name} ({font.weight})</option>
+            {/each}
+          </optgroup>
+        {/each}
+      </select>
+    </label>
 
-        <label class="flex flex-col gap-1 text-xs text-zinc-400">
-          Background color
-          <div class="flex items-center gap-2">
-            <input type="color" bind:value={cfg.bgColor} class="h-8 w-10 cursor-pointer rounded border border-zinc-700 bg-transparent" />
-            <input type="text" bind:value={cfg.bgColor} class="w-full rounded border border-zinc-800 bg-zinc-950 px-2 py-1 font-mono text-xs text-zinc-200" />
-          </div>
-        </label>
+    <!-- Font family -->
+    <label class="flex flex-col gap-2">
+      <span class="text-[13px] text-[var(--muted)]">Font family</span>
+      <input type="text" bind:value={cfg.fontFamily} class="field-input" />
+    </label>
+  </section>
 
-        <div class="flex flex-col gap-1 text-xs text-zinc-400">
-          Background image (optional)
-          <div class="flex items-center gap-2">
-            <input type="file" accept="image/*" onchange={onBgUpload} class="w-full text-xs text-zinc-400 file:mr-2 file:rounded file:border-0 file:bg-zinc-800 file:px-2.5 file:py-1 file:text-xs file:text-zinc-200" />
-            {#if cfg.bgImage}
-              <button onclick={() => (cfg.bgImage = null)} class="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300">Clear</button>
-            {/if}
-          </div>
-        </div>
+  <!-- Right column: 2. Verify & 3. Flash -->
+  <section class="flex flex-col gap-4">
+    <div class="card">
+      <h2 class="text-[18px] font-semibold text-[var(--text)]">2. Verify</h2>
 
-        <label class="flex flex-col gap-1 text-xs text-zinc-400">
-          Font family
-          <input type="text" bind:value={cfg.fontFamily} class="rounded border border-zinc-800 bg-zinc-950 px-2 py-1.5 font-mono text-xs text-zinc-200" />
-        </label>
+      <button onclick={runBuild} disabled={building} class="btn btn-light w-full">
+        {building ? 'Compiling…' : 'Compile & Verify'}
+      </button>
 
-        <div class="flex flex-col gap-1 text-xs text-zinc-400">
-          Load custom .ttf / .otf
-          <input type="file" accept=".ttf,.otf,.woff2" onchange={onFontUpload} class="w-full text-xs text-zinc-400 file:mr-2 file:rounded file:border-0 file:bg-zinc-800 file:px-2.5 file:py-1 file:text-xs file:text-zinc-200" />
-        </div>
-      </div>
+      {#if buildError || inspectError}
+        <p class="font-mono text-[13px] text-rose-400">REJECTED: {buildError || inspectError}</p>
+      {:else if activeReport && activeSha}
+        <p class="flex items-center gap-2 font-mono text-[14px] font-bold text-[var(--success)]">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
+          <span>PASS, safe to flash</span>
+        </p>
 
-      <div class="grid grid-cols-2 gap-3 rounded-lg border border-zinc-800 bg-zinc-900/40 p-4 sm:grid-cols-3">
-        <label class="flex flex-col gap-1 text-xs text-zinc-400">
-          Font size ({cfg.fontSize}px)
-          <input type="range" min="72" max="160" bind:value={cfg.fontSize} class="accent-amber-500" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs text-zinc-400">
-          Hours Y ({cfg.hourY})
-          <input type="range" min="16" max="180" bind:value={cfg.hourY} class="accent-amber-500" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs text-zinc-400">
-          Minutes Y ({cfg.minY})
-          <input type="range" min="160" max="300" bind:value={cfg.minY} class="accent-amber-500" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs text-zinc-400">
-          Digit W ({cfg.digitW})
-          <input type="range" min="64" max="130" bind:value={cfg.digitW} class="accent-amber-500" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs text-zinc-400">
-          Digit H ({cfg.digitH})
-          <input type="range" min="80" max="180" bind:value={cfg.digitH} class="accent-amber-500" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs text-zinc-400">
-          Gap ({cfg.digitGap}px)
-          <input type="range" min="0" max="40" bind:value={cfg.digitGap} class="accent-amber-500" />
-        </label>
-      </div>
+        <dl class="grid grid-cols-[auto_1fr] gap-y-2.5 font-mono text-[12px]">
+          <dt class="text-[var(--muted)]">Version</dt>
+          <dd class="text-right text-[var(--text)]">0x{activeReport.ver.toString(16).padStart(4, '0')}</dd>
 
-      <!-- Actions -->
-      <div class="flex flex-wrap items-center gap-3">
-        <button
-          onclick={runBuild}
-          disabled={building}
-          class="rounded-md bg-zinc-100 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-50"
-        >
-          {building ? 'Compiling…' : 'Compile & Verify'}
-        </button>
+          <dt class="text-[var(--muted)]">Size</dt>
+          <dd class="text-right text-[var(--text)]">{activeReport.size.toLocaleString()} B ({activeReport.chunks} chunks)</dd>
 
-        <button
-          onclick={downloadBin}
-          disabled={!activeBin || !activeReport}
-          class="rounded-md border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-medium text-zinc-200 hover:border-zinc-500 disabled:opacity-40"
-        >
-          Download .bin
-        </button>
+          <dt class="text-[var(--muted)]">Sprites</dt>
+          <dd class="text-right text-[var(--text)]">{activeReport.groups} groups, {activeReport.uniqueSprites} sprites</dd>
 
-        <button
-          onclick={handleFlash}
-          disabled={!activeBin || !activeReport || flashing}
-          class="rounded-md bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-40"
-        >
-          {flashing ? `Flashing ${flashPct}%…` : 'Flash to P86 (BLE)'}
-        </button>
+          <dt class="text-[var(--muted)]">CRC-16</dt>
+          <dd class="text-right text-[var(--text)]">0x{activeReport.crc16.toString(16).toUpperCase().padStart(4, '0')}</dd>
 
-        <label class="ml-auto cursor-pointer rounded-md border border-zinc-800 px-3 py-2 text-xs text-zinc-400 hover:border-zinc-600 hover:text-zinc-200">
-          Verify existing .bin
-          <input type="file" accept=".bin" onchange={onBinInspect} class="hidden" />
-        </label>
-      </div>
+          <dt class="text-[var(--muted)]">SHA-256</dt>
+          <dd class="truncate text-right text-[var(--text)]" title={activeSha}>{activeSha.slice(0, 12)}…</dd>
+        </dl>
+      {:else}
+        <p class="font-mono text-[12px] text-[var(--muted)]">Run Compile &amp; Verify to check build.</p>
+      {/if}
+
+      <label class="btn btn-outline w-full">
+        Verify existing .bin
+        <input type="file" accept=".bin" onchange={onBinInspect} class="hidden" />
+      </label>
+    </div>
+
+    <div class="card">
+      <h2 class="text-[18px] font-semibold text-[var(--text)]">3. Flash</h2>
+
+      <button
+        onclick={handleFlash}
+        disabled={!activeBin || !activeReport || flashing}
+        class="btn btn-accent w-full"
+      >
+        {flashing ? `Flashing ${flashPct}%…` : 'Flash to P86 (BLE)'}
+      </button>
+
+      <button
+        onclick={downloadBin}
+        disabled={!activeBin || !activeReport}
+        class="btn btn-outline w-full"
+      >
+        Download .bin
+      </button>
 
       {#if flashing || bleLogs.length > 0}
-        <div class="rounded-lg border border-zinc-800 bg-zinc-950 p-3 font-mono text-[11px] text-zinc-300">
+        <div class="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-[11px] text-[var(--muted)]">
           {#if flashing}
-            <div class="mb-2 h-1.5 w-full overflow-hidden rounded bg-zinc-800">
-              <div class="h-full bg-amber-500 transition-all" style="width: {flashPct}%"></div>
+            <div class="mb-2 h-1.5 w-full overflow-hidden rounded bg-[#2b2b30]">
+              <div class="h-full bg-[var(--accent)] transition-all" style="width: {flashPct}%"></div>
             </div>
           {/if}
           {#each bleLogs as line}
@@ -389,6 +570,7 @@
           {/each}
         </div>
       {/if}
-    </section>
-  </div>
+    </div>
+  </section>
 </main>
+</div>
