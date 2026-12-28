@@ -44,12 +44,12 @@ def _decode_rle_rgba(b: bytes, off: int, w: int, h: int, label: str) -> tuple[li
     for y in range(h):
         rel, packed = struct.unpack_from("<HH", b, off + y * 4)
         rlen = packed >> 5
-        if packed & 0x1F:  # zero in the official faces we measured
-            raise ValueError(f"{label}: row {y} has unknown low bits set (0x{packed & 0x1F:x})")
+        if packed == 0 or (packed & 0x1F):  # zero low bits, non-empty row in official faces
+            raise ValueError(f"{label}: row {y} bad packed length 0x{packed:x}")
         if y == 0 and rel != expected_start:
             raise ValueError(f"{label}: row 0 rel=0x{rel:x} != h*4 (0x{expected_start:x})")
-        if rel < prev_end:
-            raise ValueError(f"{label}: row {y} backwards/overlap (rel=0x{rel:x} < 0x{prev_end:x})")
+        if rel != prev_end:
+            raise ValueError(f"{label}: row {y} non-contiguous (rel=0x{rel:x} != expected 0x{prev_end:x})")
         if off + rel + rlen > len(b):
             raise ValueError(f"{label}: row {y} exceeds EOF (0x{off+rel+rlen:x} > 0x{len(b):x})")
 
@@ -166,46 +166,66 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
             pos += 8
         groups.append(entries)
 
-    # 2b. v0x0002 keeps its background descriptor at the end of the element table
+    # 2b. Register all non-digit assets before decoding so every sprite is overlap-checked
     if ver == 0x0002:
+        data_start = 0xEC
         aoff, aw, ah = struct.unpack_from("<IHH", tbl, len(tbl) - 10)
-        if (aw, ah) != (368, 448) or not (elem_off + elem_len <= aoff < prev_off):
+        if (aw, ah) != (368, 448) or not (data_start <= aoff < prev_off):
             raise ValueError(f"bad background descriptor: {aw}x{ah} at 0x{aoff:x}")
         if aoff in assets:
             raise ValueError(f"background and {assets[aoff][2]} share offset 0x{aoff:x}")
         assets[aoff] = (aw, ah, "bg")
+    else:  # 0x0023 (store_face_0.bin 4-group layout)
+        if n_groups != 4:
+            raise ValueError(f"unmapped v0x0023 layout ({n_groups} groups, only 4 is supported)")
+        data_start = 0x2F0
+        layout_descs = (
+            [(0x16E, "bg"), (0x17C, "icon_17c"), (0x184, "icon_184"), (0x24D, "icon_24d"), (0x2BA, "icon_2ba")]
+            + [(0x1AB + 8 * i, f"weekday[{i}]") for i in range(7)]
+            + [(0x1F3 + 8 * i, f"battery[{i}]") for i in range(11)]
+        )
+        for doff, label in layout_descs:
+            aoff, aw, ah = struct.unpack_from("<IHH", b, doff)
+            if not (data_start <= aoff < prev_off):
+                raise ValueError(f"{label} offset 0x{aoff:x} outside [0x{data_start:x}..0x{prev_off:x})")
+            if aoff in assets and assets[aoff][:2] != (aw, ah):
+                raise ValueError(f"{label} conflicting dims at 0x{aoff:x}")
+            assets.setdefault(aoff, (aw, ah, label))
 
-    # 3. Decode every single digit sprite row-by-row & verify monotonicity
+    # 3. Decode every single asset row-by-row & verify monotonicity + padding
     decoded: dict[int, list] = {}
     ranges = []
     for aoff in sorted(assets):
+        if aoff < data_start:
+            raise ValueError(f"{assets[aoff][2]} offset 0x{aoff:x} < data_start 0x{data_start:x}")
         aw, ah, label = assets[aoff]
         rows, aend = _decode_rle_rgba(b, aoff, aw, ah, label)
         decoded[aoff] = rows
         ranges.append((aoff, aend, label))
 
+    if ranges[0][0] != data_start:
+        raise ValueError(f"first asset {ranges[0][2]} starts at 0x{ranges[0][0]:x} != data_start 0x{data_start:x}")
     for i in range(1, len(ranges)):
-        if ranges[i][0] < ranges[i - 1][1]:
+        gap = ranges[i][0] - ranges[i - 1][1]
+        if gap < 0:
             raise ValueError(f"asset overlap: {ranges[i-1][2]} ends 0x{ranges[i-1][1]:x} > {ranges[i][2]} starts 0x{ranges[i][0]:x}")
-    if ranges[-1][1] > prev_off:
+        if 0 < gap < 4 and not all(x in (0x00, 0xFF) for x in b[ranges[i - 1][1] : ranges[i][0]]):
+            raise ValueError(f"junk padding before {ranges[i][2]} at 0x{ranges[i-1][1]:x}")
+        if ver == 0x0002 and gap >= 4:
+            raise ValueError(f"unclaimed {gap}-byte gap before {ranges[i][2]} at 0x{ranges[i-1][1]:x}")
+    pre_prev_gap = prev_off - ranges[-1][1]
+    if pre_prev_gap < 0:
         raise ValueError(f"last sprite {ranges[-1][2]} bleeds into preview (0x{ranges[-1][1]:x} > 0x{prev_off:x})")
+    if pre_prev_gap >= 4 or (pre_prev_gap > 0 and not all(x in (0x00, 0xFF) for x in b[ranges[-1][1] : prev_off])):
+        raise ValueError(f"unclaimed/junk bytes before preview (0x{ranges[-1][1]:x}..0x{prev_off:x})")
 
-    # 4. Decode preview image row-by-row & verify EOF
+    # 4. Decode preview image row-by-row & verify EOF alignment padding
     _prev_rows, prev_end = _decode_rle_rgba(b, prev_off, prev_w, prev_h, "preview")
     trail = len(b) - prev_end
-    if not (0 <= trail < 4):
-        raise ValueError(f"preview ends at 0x{prev_end:x} != EOF 0x{len(b):x} ({trail} trailing bytes)")
+    if not (0 <= trail < 4) or not all(x in (0x00, 0xFF) for x in b[prev_end:]):
+        raise ValueError(f"preview ends at 0x{prev_end:x} != EOF 0x{len(b):x} (trail={b[prev_end:].hex('-')})")
 
-    # 4b. For 0x0023, always decode background image too (not just when --sim-png is set)
-    bg_rows = None
-    if ver == 0x0023:
-        # Only the 4-group layout of store_face_0.bin is mapped; refuse to guess others
-        if n_groups != 4:
-            raise ValueError(f"unmapped v0x0023 layout ({n_groups} groups, only 4 is supported)")
-        bg_off, bg_w, bg_h = struct.unpack_from("<IHH", b, 0x16E)
-        bg_rows, _ = _decode_rle_rgba(b, bg_off, bg_w, bg_h, "bg")
-
-    # 4c. Clock layout: group numbers must exist and every digit must fit on screen
+    # 4b. Clock layout: group numbers must exist and every digit must fit on screen
     if ver == 0x0023:
         idx = b[0x2C4:0x2CA]
         if any(g >= n_groups for g in idx):
@@ -216,22 +236,37 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
             for _off, w, h in groups[idx[2 + i]]:
                 if x + w > 368 or y + h > 448:
                     raise ValueError(f"clock digit {i} at ({x},{y}) size {w}x{h} leaves the 368x448 screen")
+    else:  # 0x0002
+        idx = b[0xC8:0xCC]
+        if any(g >= n_groups for g in idx):
+            raise ValueError(f"v0x0002 layout uses a missing digit group: {list(idx)}")
+        if b[0xDC:0xEC] != bytes(16):
+            raise ValueError(f"v0x0002 unexpected bytes at 0xDC..0xEC: {b[0xDC:0xEC].hex('-')}")
+        xy = struct.unpack_from("<8H", b, 0xCC)
+        for i in range(4):
+            x, y = xy[i * 2], xy[i * 2 + 1]
+            for _off, w, h in groups[idx[i]]:
+                if x + w > 368 or y + h > 448:
+                    raise ValueError(f"v0x0002 clock digit {i} at ({x},{y}) size {w}x{h} leaves the 368x448 screen")
 
     # 5. Composite mock 12:34 frame if requested
     if sim_png is not None:
-        canvas = [[(0, 0, 0, 255) for _ in range(368)] for _ in range(448)]
-        if ver == 0x0023 and bg_rows is not None:
-            canvas = bg_rows
+        if ver == 0x0023:
+            bg_off = struct.unpack_from("<I", b, 0x16E)[0]
+            canvas = [list(row) for row in decoded[bg_off]]
             tgroups = b[0x2C4:0x2CA]
             txy = struct.unpack_from("<8H", b, 0x2CA)
-            for idx, digit in enumerate((1, 2, 3, 4)):
-                g_idx = tgroups[2 + idx]
-                d_off = groups[g_idx][digit][0]
-                _blend(canvas, decoded[d_off], txy[idx * 2], txy[idx * 2 + 1])
+            for i, digit in enumerate((1, 2, 3, 4)):
+                d_off = groups[tgroups[2 + i]][digit][0]
+                _blend(canvas, decoded[d_off], txy[i * 2], txy[i * 2 + 1])
         else:
-            for idx, (g_idx, digit) in enumerate(((0, 1), (0, 2), (min(1, n_groups - 1), 3), (min(1, n_groups - 1), 4))):
-                d_off, dw, dh = groups[g_idx][digit]
-                _blend(canvas, decoded[d_off], 74 + (idx % 2) * (dw + 14), 58 + (idx // 2) * (dh + 44))
+            bg_off = struct.unpack_from("<I", tbl, len(tbl) - 10)[0]
+            canvas = [list(row) for row in decoded[bg_off]]
+            tgroups = b[0xC8:0xCC]
+            txy = struct.unpack_from("<8H", b, 0xCC)
+            for i, digit in enumerate((1, 2, 3, 4)):
+                d_off = groups[tgroups[i]][digit][0]
+                _blend(canvas, decoded[d_off], txy[i * 2], txy[i * 2 + 1])
         _write_png(canvas, sim_png)
 
     return {

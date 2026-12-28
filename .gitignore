@@ -1,8 +1,10 @@
 # Local / superseded / broken artifacts (never committed)
 archive/
+docs/SESSION_HISTORY.md
 
 # Raw APKs & decompiler output
 *.apk
+apk/
 jadx/
 apktool/
 
