@@ -1,0 +1,24 @@
+# Local / superseded / broken artifacts (never committed)
+archive/
+
+# Raw APKs & decompiler output
+*.apk
+jadx/
+apktool/
+
+# Android bugreports & HCI snoop captures
+bugreport*.zip
+*.cfa
+*.cfa.curf
+btsnoop*.log
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+
+# OS / WSL metadata
+*:Zone.Identifier
+.DS_Store
+Thumbs.db
