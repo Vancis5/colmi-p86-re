@@ -48,9 +48,9 @@ what got me out: hold the power button to reboot, then install an official face 
 
 ## web bluetooth note
 
-web bluetooth only works in chromium browsers (chrome, edge, brave — not firefox or safari) over https or `localhost`
+web bluetooth only works in chromium browsers (chrome, edge, brave, not firefox or safari) over https or `localhost`
 
-- **brave** disables web bluetooth on windows/macos (the flag only applies to linux) — use **chrome** or **edge** instead
+- **brave** disables web bluetooth on windows and macos (the flag only works on linux), so use **chrome** or **edge** instead
 - **chrome / edge**: if blocked, check `chrome://settings/content/bluetoothDevices` (or `edge://...`) and allow sites to ask to connect
 - disconnect the watch from your phone (close colmi fit) before flashing
 
