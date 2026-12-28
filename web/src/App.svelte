@@ -9,6 +9,7 @@
     type TwoToneConfig,
   } from './lib/builder.ts';
   import { flashFaceBle } from './lib/ble.ts';
+  import { generateFlasherScript } from './lib/flasher.ts';
   import { simulateWatch, type VerifyReport } from './lib/verifier.ts';
   import { sha256Hex } from './lib/rle.ts';
 
@@ -369,6 +370,18 @@
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = inspectResult ? inspectResult.name : 'p86_twotone_0x0002.bin';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  function downloadFlasher() {
+    if (!activeBin || !activeReport || !activeSha) return;
+    const faceName = inspectResult ? inspectResult.name : 'p86_twotone_0x0002.bin';
+    const script = generateFlasherScript(activeBin, faceName, activeSha);
+    const blob = new Blob([script], { type: 'text/x-python;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `flash_${faceName.replace(/\.bin$/i, '').replace(/[^a-z0-9._-]+/gi, '_')}.py`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -953,6 +966,18 @@
           onclick={downloadBin}
         >
           Download .bin
+        </button>
+      </div>
+
+      <div class="row">
+        <button
+          type="button"
+          class="btn"
+          style="flex: 1"
+          disabled={!activeBin || !activeReport || !activeSha}
+          onclick={downloadFlasher}
+        >
+          Download flasher
         </button>
       </div>
 

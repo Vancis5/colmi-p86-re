@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
 import { compileFace, decompileFace } from './compiler.ts';
+import { generateFlasherScript } from './flasher.ts';
 import { simulateWatch } from './verifier.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../../..');
@@ -63,5 +66,36 @@ test('TS verifier passes minimal_face_fixed.bin and rejects broken twotone_big.b
   if (fs.existsSync(badPath)) {
     const bad = new Uint8Array(fs.readFileSync(badPath));
     assert.throws(() => simulateWatch(bad), /background and g0\[0\] share offset 0xec/);
+  }
+});
+
+test('generated Python flasher passes --dry-run and rejects broken twotone_big.bin', () => {
+  const goodPath = path.join(ROOT, 'faces/store_face_0.bin');
+  const good = new Uint8Array(fs.readFileSync(goodPath));
+  const goodSha = sha256(good);
+  const script = generateFlasherScript(good, 'store_face_0.bin', goodSha);
+
+  // Must never hardcode a MAC address
+  assert.doesNotMatch(script, /CA:62:D7:A1:B0:FA/i);
+  assert.match(script, /EXPECTED_SW_REV = "MOY-8H92-2\.0\.2"/);
+  assert.match(script, /00002a28-0000-1000-8000-00805f9b34fb/);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'p86-flasher-'));
+  const scriptPath = path.join(tmpDir, 'flash_store_face_0.py');
+  try {
+    fs.writeFileSync(scriptPath, script, 'utf8');
+    const out = execFileSync('python3', [scriptPath, '--dry-run'], { encoding: 'utf8' });
+    assert.match(out, /GATEKEEPER PASS:/);
+    assert.match(out, /WATCH SAYS SLOT 7 IS ACTIVE\./);
+    assert.match(out, /DRY RUN OK:/);
+    assert.match(out, /Nothing touched Bluetooth\./);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const badPath = path.join(ROOT, 'archive/twotone_big.bin');
+  if (fs.existsSync(badPath)) {
+    const bad = new Uint8Array(fs.readFileSync(badPath));
+    assert.throws(() => generateFlasherScript(bad, 'twotone_big.bin', sha256(bad)), /background and g0\[0\] share offset 0xec/);
   }
 });
