@@ -17,7 +17,7 @@ import sys
 import zlib
 from pathlib import Path
 
-SUPPORTED_VERSIONS = frozenset({0x0002, 0x0023})
+SUPPORTED_VERSIONS = frozenset({0x0002, 0x0004, 0x0007, 0x0009, 0x001A, 0x0023})
 MAX_SLOT7_BYTES = 400_000  # conservative ceiling (largest captured store face: 335,868 B)
 CHUNK_SIZE = 10240
 
@@ -42,10 +42,11 @@ def _decode_rle_rgba(b: bytes, off: int, w: int, h: int, label: str) -> tuple[li
     prev_end = expected_start
     rows = []
     for y in range(h):
-        rel, packed = struct.unpack_from("<HH", b, off + y * 4)
-        rlen = packed >> 5
-        if packed == 0 or (packed & 0x1F):  # zero low bits, non-empty row in official faces
-            raise ValueError(f"{label}: row {y} bad packed length 0x{packed:x}")
+        rel_lo, packed = struct.unpack_from("<HH", b, off + y * 4)
+        rel = rel_lo | ((packed & 0x1F) << 16)  # 21-bit relative offset
+        rlen = packed >> 5                       # 11-bit compressed row length
+        if rlen == 0:
+            raise ValueError(f"{label}: row {y} zero packed length 0x{packed:x}")
         if y == 0 and rel != expected_start:
             raise ValueError(f"{label}: row 0 rel=0x{rel:x} != h*4 (0x{expected_start:x})")
         if rel != prev_end:
@@ -130,53 +131,36 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
     if not (elem_off + elem_len < prev_off < len(b)):
         raise ValueError(f"bad offsets: elem_end=0x{elem_off+elem_len:x}, prev_off=0x{prev_off:x}, EOF=0x{len(b):x}")
 
-    # 2. Dynamic element table parsing (no hardcoded offsets)
+    # 2. Dynamic element table & widget stream parsing (no hardcoded offsets)
     tbl = b[elem_off : elem_off + elem_len]
+    groups: list[list[tuple[int, int, int]]] = []
+    assets: dict[int, tuple[int, int, str]] = {}
+    widgets: list[tuple] = []
+
     if ver == 0x0023:
         if len(tbl) < 18 or tbl[-16:-14] != b"\x01\x23":
             raise ValueError(f"invalid v0x0023 element table footer: {tbl[-16:].hex('-')}")
         n_groups = (elem_len - 18) // 83
         if n_groups * 83 + 18 != elem_len:
             raise ValueError(f"v0x0023 elem_len={elem_len} does not match {n_groups}*83+18")
-    else:  # 0x0002
-        n_groups = (elem_len - 18) // 83
-        if n_groups <= 0 or n_groups * 83 + 18 != elem_len:
-            raise ValueError(f"v0x0002 elem_len={elem_len} does not match N*83+18")
-        # Observed official 0x0002 footer ends with screen dims (368x448 LE) + 01 02
-        if tbl[-6:] != b"\x70\x01\xc0\x01\x01\x02":
-            raise ValueError(f"invalid v0x0002 element table footer: {tbl[-16:].hex('-')}")
+        pos = 0
+        for g in range(n_groups):
+            t, fl, gid = tbl[pos], tbl[pos + 1], tbl[pos + 2]
+            if t != 0x01 or fl != 0x01:
+                raise ValueError(f"group {g} bad header [{t:02x},{fl:02x},{gid:02x}]")
+            pos += 3
+            entries = []
+            for d in range(10):
+                aoff, aw, ah = struct.unpack_from("<IHH", tbl, pos)
+                if not (elem_off + elem_len <= aoff < prev_off):
+                    raise ValueError(f"g{g}[{d}] offset 0x{aoff:x} outside [0x{elem_off+elem_len:x}..0x{prev_off:x})")
+                if aoff in assets and assets[aoff][:2] != (aw, ah):
+                    raise ValueError(f"g{g}[{d}] conflicting dims at 0x{aoff:x}")
+                assets.setdefault(aoff, (aw, ah, f"g{g}[{d}]"))
+                entries.append((aoff, aw, ah))
+                pos += 8
+            groups.append(entries)
 
-    groups: list[list[tuple[int, int, int]]] = []
-    assets: dict[int, tuple[int, int, str]] = {}
-    pos = 0
-    for g in range(n_groups):
-        t, fl, gid = tbl[pos], tbl[pos + 1], tbl[pos + 2]
-        if t != 0x01 or fl != 0x01:
-            raise ValueError(f"group {g} bad header [{t:02x},{fl:02x},{gid:02x}]")
-        pos += 3
-        entries = []
-        for d in range(10):
-            aoff, aw, ah = struct.unpack_from("<IHH", tbl, pos)
-            if not (elem_off + elem_len <= aoff < prev_off):
-                raise ValueError(f"g{g}[{d}] offset 0x{aoff:x} outside [0x{elem_off+elem_len:x}..0x{prev_off:x})")
-            if aoff in assets and assets[aoff][:2] != (aw, ah):
-                raise ValueError(f"g{g}[{d}] conflicting dims at 0x{aoff:x}")
-            assets.setdefault(aoff, (aw, ah, f"g{g}[{d}]"))
-            entries.append((aoff, aw, ah))
-            pos += 8
-        groups.append(entries)
-
-    # 2b. Register all non-digit assets before decoding so every sprite is overlap-checked
-    layout_start = elem_off + elem_len
-    if ver == 0x0002:
-        data_start = layout_start + 32 + (4 - (layout_start % 4))
-        aoff, aw, ah = struct.unpack_from("<IHH", tbl, len(tbl) - 10)
-        if (aw, ah) != (368, 448) or not (data_start <= aoff < prev_off):
-            raise ValueError(f"bad background descriptor: {aw}x{ah} at 0x{aoff:x}")
-        if aoff in assets:
-            raise ValueError(f"background and {assets[aoff][2]} share offset 0x{aoff:x}")
-        assets[aoff] = (aw, ah, "bg")
-    else:  # 0x0023 (store_face_0.bin 4-group layout)
         if n_groups != 4:
             raise ValueError(f"unmapped v0x0023 layout ({n_groups} groups, only 4 is supported)")
         data_start = 0x2F0
@@ -192,6 +176,132 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
             if aoff in assets and assets[aoff][:2] != (aw, ah):
                 raise ValueError(f"{label} conflicting dims at 0x{aoff:x}")
             assets.setdefault(aoff, (aw, ah, label))
+    else:
+        # Widget-stream format (0x0002 / 0x0004 / 0x0007 / 0x0009 / 0x001A)
+        pos = elem_off
+        if b[pos : pos + 2] != b"\x01\x01":
+            if ver == 0x001A and b[pos : pos + 4] == b"\x00\x02\x00\x00":
+                pos += 4
+            else:
+                raise ValueError(f"unexpected element table prefix at 0x{pos:x}: {b[pos:pos+4].hex('-')}")
+        while b[pos : pos + 2] == b"\x01\x01":
+            g = len(groups)
+            pos += 3
+            entries = []
+            for d in range(10):
+                aoff, aw, ah = struct.unpack_from("<IHH", b, pos)
+                if not (elem_off + elem_len <= aoff < prev_off):
+                    raise ValueError(f"g{g}[{d}] offset 0x{aoff:x} outside [0x{elem_off+elem_len:x}..0x{prev_off:x})")
+                if aoff in assets and assets[aoff][:2] != (aw, ah):
+                    raise ValueError(f"g{g}[{d}] conflicting dims at 0x{aoff:x}")
+                assets.setdefault(aoff, (aw, ah, f"g{g}[{d}]"))
+                entries.append((aoff, aw, ah))
+                pos += 8
+            groups.append(entries)
+        n_groups = len(groups)
+        if n_groups == 0:
+            raise ValueError("no digit groups found in element table")
+        if b[pos : pos + 4] != b"\x00\x00\x01\x00":
+            raise ValueError(f"expected 00-00-01-00 bg marker at 0x{pos:x}, got {b[pos:pos+4].hex('-')}")
+        bg_x, bg_y, bg_off, bg_w, bg_h = struct.unpack_from("<HHIHH", b, pos + 4)
+        pos += 16  # 2 (00-00) + 14 (01-00 + xy + off/w/h)
+        if (bg_x, bg_y, bg_w, bg_h) != (0, 0, 368, 448) or not (elem_off + elem_len <= bg_off < prev_off):
+            raise ValueError(f"bad background descriptor: ({bg_x},{bg_y}) {bg_w}x{bg_h} at 0x{bg_off:x}")
+        if bg_off % 4 != 0:
+            raise ValueError(f"background offset 0x{bg_off:x} is not 4-byte aligned")
+        if bg_off in assets:
+            raise ValueError(f"background and {assets[bg_off][2]} share offset 0x{bg_off:x}")
+        assets[bg_off] = (bg_w, bg_h, "bg")
+        data_start = bg_off
+
+        seen_types: set[int] = set()
+        while pos < bg_off:
+            if all(x == 0 for x in b[pos:bg_off]):
+                if bg_off - pos > 4:
+                    raise ValueError(f"excessive zero padding ({bg_off - pos} B) before bg at 0x{pos:x}")
+                break
+            if b[pos] != 0x01:
+                raise ValueError(f"expected widget marker 0x01 at 0x{pos:x}, got 0x{b[pos]:02x}")
+            wtype = b[pos + 1]
+            seen_types.add(wtype)
+            pos += 2
+            if wtype == 0x02:  # 4-digit clock (32 B payload)
+                if pos + 32 > bg_off:
+                    raise ValueError(f"truncated clock_02 widget at 0x{pos:x}")
+                idx = b[pos : pos + 4]
+                if any(g >= n_groups for g in idx):
+                    raise ValueError(f"clock_02 uses missing digit group: {list(idx)}")
+                xy = struct.unpack_from("<8H", b, pos + 4)
+                if b[pos + 20 : pos + 32] != bytes(12):
+                    raise ValueError(f"clock_02 unexpected trailing bytes: {b[pos+20:pos+32].hex('-')}")
+                for i in range(4):
+                    x, y = xy[i * 2], xy[i * 2 + 1]
+                    for _off, w, h in groups[idx[i]]:
+                        if x + w > 368 or y + h > 448:
+                            raise ValueError(f"clock_02 digit {i} at ({x},{y}) size {w}x{h} leaves 368x448 screen")
+                widgets.append(("clock_02", idx, xy))
+                pos += 32
+            elif wtype == 0x04:  # 7-day weekday sprites (61 B payload)
+                if pos + 61 > bg_off:
+                    raise ValueError(f"truncated weekday_04 widget at 0x{pos:x}")
+                _fl, wx, wy = struct.unpack_from("<BHH", b, pos)
+                days = []
+                for i in range(7):
+                    aoff, aw, ah = struct.unpack_from("<IHH", b, pos + 5 + i * 8)
+                    if not (data_start <= aoff < prev_off):
+                        raise ValueError(f"weekday[{i}] offset 0x{aoff:x} outside [0x{data_start:x}..0x{prev_off:x})")
+                    if wx + aw > 368 or wy + ah > 448:
+                        raise ValueError(f"weekday[{i}] at ({wx},{wy}) size {aw}x{ah} leaves 368x448 screen")
+                    if aoff in assets and assets[aoff][:2] != (aw, ah):
+                        raise ValueError(f"weekday[{i}] conflicting dims at 0x{aoff:x}")
+                    assets.setdefault(aoff, (aw, ah, f"weekday[{i}]"))
+                    days.append((aoff, aw, ah))
+                widgets.append(("weekday_04", wx, wy, days))
+                pos += 61
+            elif wtype == 0x07:  # numeric counter (24 B payload)
+                if pos + 24 > bg_off:
+                    raise ValueError(f"truncated counter_07 widget at 0x{pos:x}")
+                gid, _fl, cx, cy = struct.unpack_from("<BBHH", b, pos)
+                if gid >= n_groups or cx >= 368 or cy >= 448:
+                    raise ValueError(f"counter_07 invalid gid={gid} or pos=({cx},{cy})")
+                if b[pos + 6 : pos + 24] != bytes(18):
+                    raise ValueError(f"counter_07 unexpected trailing bytes: {b[pos+6:pos+24].hex('-')}")
+                widgets.append(("counter_07", gid, cx, cy))
+                pos += 24
+            elif wtype == 0x09:  # numeric counter (15 B payload)
+                if pos + 15 > bg_off:
+                    raise ValueError(f"truncated counter_09 widget at 0x{pos:x}")
+                gid, _fl, cx, cy = struct.unpack_from("<BBHH", b, pos)
+                if gid >= n_groups or cx >= 368 or cy >= 448:
+                    raise ValueError(f"counter_09 invalid gid={gid} or pos=({cx},{cy})")
+                if b[pos + 6 : pos + 15] != bytes(9):
+                    raise ValueError(f"counter_09 unexpected trailing bytes: {b[pos+6:pos+15].hex('-')}")
+                widgets.append(("counter_09", gid, cx, cy))
+                pos += 15
+            elif wtype == 0x1A:  # frame animation (6 + count*8 B payload)
+                if pos + 6 > bg_off:
+                    raise ValueError(f"truncated anim_1a widget at 0x{pos:x}")
+                _unk, cnt, ax, ay = struct.unpack_from("<BBHH", b, pos)
+                if cnt == 0 or pos + 6 + cnt * 8 > bg_off:
+                    raise ValueError(f"invalid anim_1a count={cnt} at 0x{pos:x}")
+                frames = []
+                for i in range(cnt):
+                    aoff, aw, ah = struct.unpack_from("<IHH", b, pos + 6 + i * 8)
+                    if not (data_start <= aoff < prev_off):
+                        raise ValueError(f"anim[{i}] offset 0x{aoff:x} outside [0x{data_start:x}..0x{prev_off:x})")
+                    if ax + aw > 368 or ay + ah > 448:
+                        raise ValueError(f"anim[{i}] at ({ax},{ay}) size {aw}x{ah} leaves 368x448 screen")
+                    if aoff in assets and assets[aoff][:2] != (aw, ah):
+                        raise ValueError(f"anim[{i}] conflicting dims at 0x{aoff:x}")
+                    assets.setdefault(aoff, (aw, ah, f"anim[{i}]"))
+                    frames.append((aoff, aw, ah))
+                widgets.append(("anim_1a", ax, ay, frames))
+                pos += 6 + cnt * 8
+            else:
+                raise ValueError(f"unmapped widget type 0x{wtype:02x} at 0x{pos-2:x}")
+
+        if not seen_types or max(seen_types) != ver:
+            raise ValueError(f"header ver=0x{ver:04x} != max widget type {sorted(hex(x) for x in seen_types)}")
 
     # 3. Decode every single asset row-by-row & verify monotonicity + padding
     decoded: dict[int, list] = {}
@@ -212,7 +322,7 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
             raise ValueError(f"asset overlap: {ranges[i-1][2]} ends 0x{ranges[i-1][1]:x} > {ranges[i][2]} starts 0x{ranges[i][0]:x}")
         if 0 < gap < 4 and not all(x in (0x00, 0xFF) for x in b[ranges[i - 1][1] : ranges[i][0]]):
             raise ValueError(f"junk padding before {ranges[i][2]} at 0x{ranges[i-1][1]:x}")
-        if ver == 0x0002 and gap >= 4:
+        if ver != 0x0023 and gap >= 4:
             raise ValueError(f"unclaimed {gap}-byte gap before {ranges[i][2]} at 0x{ranges[i-1][1]:x}")
     pre_prev_gap = prev_off - ranges[-1][1]
     if pre_prev_gap < 0:
@@ -226,7 +336,7 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
     if not (0 <= trail < 4) or not all(x in (0x00, 0xFF) for x in b[prev_end:]):
         raise ValueError(f"preview ends at 0x{prev_end:x} != EOF 0x{len(b):x} (trail={b[prev_end:].hex('-')})")
 
-    # 4b. Clock layout: group numbers must exist and every digit must fit on screen
+    # 4b. Clock layout checks for 0x0023 (stream widgets were already checked during parse)
     if ver == 0x0023:
         idx = b[0x2C4:0x2CA]
         if any(g >= n_groups for g in idx):
@@ -237,38 +347,29 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
             for _off, w, h in groups[idx[2 + i]]:
                 if x + w > 368 or y + h > 448:
                     raise ValueError(f"clock digit {i} at ({x},{y}) size {w}x{h} leaves the 368x448 screen")
-    else:  # 0x0002
-        idx = b[layout_start : layout_start + 4]
-        if any(g >= n_groups for g in idx):
-            raise ValueError(f"v0x0002 layout uses a missing digit group: {list(idx)}")
-        pad_bytes = b[layout_start + 20 : data_start]
-        if pad_bytes != bytes(len(pad_bytes)):
-            raise ValueError(f"v0x0002 unexpected bytes at 0x{layout_start+20:x}..0x{data_start:x}: {pad_bytes.hex('-')}")
-        xy = struct.unpack_from("<8H", b, layout_start + 4)
-        for i in range(4):
-            x, y = xy[i * 2], xy[i * 2 + 1]
-            for _off, w, h in groups[idx[i]]:
-                if x + w > 368 or y + h > 448:
-                    raise ValueError(f"v0x0002 clock digit {i} at ({x},{y}) size {w}x{h} leaves the 368x448 screen")
 
     # 5. Composite mock 12:34 frame if requested
     if sim_png is not None:
         if ver == 0x0023:
-            bg_off = struct.unpack_from("<I", b, 0x16E)[0]
-            canvas = [list(row) for row in decoded[bg_off]]
+            bg_off_sim = struct.unpack_from("<I", b, 0x16E)[0]
+            canvas = [list(row) for row in decoded[bg_off_sim]]
             tgroups = b[0x2C4:0x2CA]
             txy = struct.unpack_from("<8H", b, 0x2CA)
             for i, digit in enumerate((1, 2, 3, 4)):
                 d_off = groups[tgroups[2 + i]][digit][0]
                 _blend(canvas, decoded[d_off], txy[i * 2], txy[i * 2 + 1])
         else:
-            bg_off = struct.unpack_from("<I", tbl, len(tbl) - 10)[0]
-            canvas = [list(row) for row in decoded[bg_off]]
-            tgroups = b[layout_start : layout_start + 4]
-            txy = struct.unpack_from("<8H", b, layout_start + 4)
-            for i, digit in enumerate((1, 2, 3, 4)):
-                d_off = groups[tgroups[i]][digit][0]
-                _blend(canvas, decoded[d_off], txy[i * 2], txy[i * 2 + 1])
+            canvas = [list(row) for row in decoded[data_start]]
+            for w in widgets:
+                if w[0] == "anim_1a":
+                    _blend(canvas, decoded[w[3][0][0]], w[1], w[2])
+                elif w[0] == "weekday_04":
+                    _blend(canvas, decoded[w[3][2][0]], w[1], w[2])
+                elif w[0] == "clock_02":
+                    tgroups, txy = w[1], w[2]
+                    for i, digit in enumerate((1, 2, 3, 4)):
+                        d_off = groups[tgroups[i]][digit][0]
+                        _blend(canvas, decoded[d_off], txy[i * 2], txy[i * 2 + 1])
         _write_png(canvas, sim_png)
 
     return {
