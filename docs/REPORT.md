@@ -204,9 +204,13 @@ Extracted from `colmi-re/btsnoop/bugreport_store2.zip` → `FS/data/misc/bluetoo
 - The transfer and CRC check passed, so the watch switched to slot 7 immediately and crashed inside the watch face renderer on every boot.
 
 ### Exact Root Cause
-1. **Unmapped template version:** `twotone_face_4.bin` uses `ver=0x0002` (a valid official format whose footer ends in `70-01-c0-01-01-02`), which has a different layout block than `store_face_0.bin`'s `ver=0x0023`. The bug was treating it with `0x0023` assumptions instead of parsing its layout block dynamically.
-2. **Corrupted asset header slice:** The builder blindly sliced `head = tpl[:0xEC]`, cutting directly into the start of the first sprite's row-offset table (leaving garbage bytes at `0xE8..0xEB` and misaligning every descriptor offset that followed).
-3. **No structural assertion:** Unlike `build_face.py` (which enforces `assert 0 <= off - pos < 4` across every single asset in `store_face_0.bin`), the quick `twotone_big.bin` builder did zero byte-range validation before flashing.
+Checked against the bytes of `twotone_big.bin` and `twotone_face_4.bin`.
+1. `twotone_face_4.bin` (`0x0002`) has a `368x448` background at `0xEC`. Its descriptor is the last one in the element table (`0xBE`).
+2. The builder kept `head = tpl[:0xEC]`, dropping the background, and wrote the first hour digit (`103x144`) at `0xEC`.
+3. The background descriptor was left unchanged, so it still declared a `368x448` image at `0xEC`.
+4. The verifier at the time never decoded the `0x0002` background, so nothing caught it.
+
+The file proves the bad pointer. How the firmware turned it into white lines and a reboot loop is inferred.
 
 ### Recovery (Confirmed Working)
 - Holding the watch's power button forced a reboot.

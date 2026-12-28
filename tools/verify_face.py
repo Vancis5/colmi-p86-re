@@ -166,6 +166,15 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
             pos += 8
         groups.append(entries)
 
+    # 2b. v0x0002 keeps its background descriptor at the end of the element table
+    if ver == 0x0002:
+        aoff, aw, ah = struct.unpack_from("<IHH", tbl, len(tbl) - 10)
+        if (aw, ah) != (368, 448) or not (elem_off + elem_len <= aoff < prev_off):
+            raise ValueError(f"bad background descriptor: {aw}x{ah} at 0x{aoff:x}")
+        if aoff in assets:
+            raise ValueError(f"background and {assets[aoff][2]} share offset 0x{aoff:x}")
+        assets[aoff] = (aw, ah, "bg")
+
     # 3. Decode every single digit sprite row-by-row & verify monotonicity
     decoded: dict[int, list] = {}
     ranges = []
