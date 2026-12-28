@@ -84,6 +84,14 @@ test('generated Python flasher (.pyw) passes --dry-run and rejects broken twoton
   assert.match(script, /WM_DELETE_WINDOW/);
   assert.match(script, /python -m pip install bleak/);
   assert.match(script, /tk\.PhotoImage/);
+  assert.match(script, /760x540/);
+  assert.match(script, /#10141d/);
+  assert.match(script, /#151b27/);
+  assert.match(script, /#86efac/);
+  assert.match(script, /Simulate flash/);
+  assert.match(script, /Flash to P86/);
+  assert.match(script, /Schibsted Grotesk/);
+  assert.match(script, /create_line\(3\.0, 8\.6, 6\.5, 12\.1, 13\.0, 4\.4/);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'p86-flasher-'));
   const scriptPath = path.join(tmpDir, 'flash_store_face_0.pyw');

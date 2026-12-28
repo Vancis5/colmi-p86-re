@@ -544,6 +544,58 @@ def preview_to_ppm(rows, w: int, h: int) -> bytes:
     return f"P6\\n{w} {h}\\n255\\n".encode("ascii") + bytes(buf)
 
 
+def preview_fit_rounded_ppm(rows, src_w: int, src_h: int, box_w: int, box_h: int, radius: int) -> bytes:
+    """Scale RGBA preview keeping aspect ratio, centered in a rounded black screen."""
+    scale = min(box_w / src_w, box_h / src_h)
+    dst_w = max(1, int(round(src_w * scale)))
+    dst_h = max(1, int(round(src_h * scale)))
+    ox = (box_w - dst_w) // 2
+    oy = (box_h - dst_h) // 2
+    r_f = float(radius)
+    inner_x = box_w - radius
+    inner_y = box_h - radius
+
+    buf = bytearray(box_w * box_h * 3)
+    for y in range(box_h):
+        sy_in = y - oy
+        dy = (radius - y - 0.5) if y < radius else ((y + 0.5 - inner_y) if y >= inner_y else 0.0)
+        row_off = y * box_w * 3
+        if 0 <= sy_in < dst_h:
+            fy = (sy_in + 0.5) * src_h / dst_h - 0.5
+            y0 = max(0, min(src_h - 1, int(fy)))
+            y1 = min(src_h - 1, y0 + 1)
+            wy = max(0.0, min(1.0, fy - y0))
+            r0 = rows[y0]
+            r1 = rows[y1]
+            for x in range(box_w):
+                sx_in = x - ox
+                if sx_in < 0 or sx_in >= dst_w:
+                    continue
+                if dy > 0.0:
+                    dx = (radius - x - 0.5) if x < radius else ((x + 0.5 - inner_x) if x >= inner_x else 0.0)
+                    if dx > 0.0 and (dx * dx + dy * dy) > (r_f * r_f):
+                        continue
+                fx = (sx_in + 0.5) * src_w / dst_w - 0.5
+                x0 = max(0, min(src_w - 1, int(fx)))
+                x1 = min(src_w - 1, x0 + 1)
+                wx = max(0.0, min(1.0, fx - x0))
+                p00 = r0[x0]
+                p10 = r0[x1]
+                p01 = r1[x0]
+                p11 = r1[x1]
+                w00 = (1.0 - wx) * (1.0 - wy)
+                w10 = wx * (1.0 - wy)
+                w01 = (1.0 - wx) * wy
+                w11 = wx * wy
+                a = p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11
+                af = a / 255.0
+                idx = row_off + x * 3
+                buf[idx] = int((p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) * af)
+                buf[idx + 1] = int((p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) * af)
+                buf[idx + 2] = int((p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) * af)
+    return f"P6\\n{box_w} {box_h}\\n255\\n".encode("ascii") + bytes(buf)
+
+
 def load_embedded_face(return_preview: bool = False):
     data = base64.b64decode(FACE_B64)
     sha = hashlib.sha256(data).hexdigest()
@@ -752,28 +804,82 @@ def run_cli_dry_run() -> int:
         return 1
 
 
+def _round_rect_points(x1: float, y1: float, x2: float, y2: float, r: float, steps: int = 12) -> list[float]:
+    import math
+    r = max(0.0, min(r, (x2 - x1) / 2.0, (y2 - y1) / 2.0))
+    pts: list[float] = []
+    corners = (
+        (x2 - r, y1 + r, -90.0, 0.0),
+        (x2 - r, y2 - r, 0.0, 90.0),
+        (x1 + r, y2 - r, 90.0, 180.0),
+        (x1 + r, y1 + r, 180.0, 270.0),
+    )
+    for cx, cy, a0, a1 in corners:
+        for i in range(steps + 1):
+            ang = math.radians(a0 + (a1 - a0) * i / steps)
+            pts.append(cx + r * math.cos(ang))
+            pts.append(cy + r * math.sin(ang))
+    return pts
+
+
+def _top_round_rect_points(x1: float, y1: float, x2: float, y2: float, r: float, steps: int = 10) -> list[float]:
+    import math
+    r = max(0.0, min(r, (x2 - x1) / 2.0, (y2 - y1)))
+    pts: list[float] = []
+    for cx, cy, a0, a1 in (
+        (x1 + r, y1 + r, 180.0, 270.0),
+        (x2 - r, y1 + r, -90.0, 0.0),
+    ):
+        for i in range(steps + 1):
+            ang = math.radians(a0 + (a1 - a0) * i / steps)
+            pts.append(cx + r * math.cos(ang))
+            pts.append(cy + r * math.sin(ang))
+    pts.extend([x2, y2, x1, y2])
+    return pts
+
+
+def _draw_round_rect(canvas, x1, y1, x2, y2, r, fill="", outline="", width=1, steps=12):
+    pts = _round_rect_points(x1, y1, x2, y2, r, steps=steps)
+    return canvas.create_polygon(pts, fill=fill, outline=outline, width=width)
+
+
 def launch_gui() -> int:
     import tkinter as tk
-    from tkinter import messagebox, ttk
+    from tkinter import font as tkfont, messagebox, ttk
+
+    BG_WIN = "#10141d"
+    BG_PANEL = "#151b27"
+    BORDER = "#2a3342"
+    DOT_COLOR = "#252d3d"
+    TEXT = "#f4f4f5"
+    TEXT_MUTED = "#aab4c5"
+    VERIFIED = "#86efac"
+    ACCENT = "#f59e0b"
+    DANGER = "#fda4af"
+    BEZEL = "#46546a"
+    STRAP = "#2a3342"
+    PRIMARY_BG = "#e8ecf4"
+    PRIMARY_HOVER = "#ffffff"
+    PRIMARY_TEXT = "#10141d"
+    TOGGLE_ON = "#5b77a6"
+    TOGGLE_OFF = "#2a3342"
 
     root = tk.Tk()
-    root.title(f"Colmi P86 Flasher - {FACE_NAME}")
+    root.title("Colmi P86 Flasher")
+    root.geometry("760x540")
     root.resizable(False, False)
-    root.configure(bg="#11161f")
+    root.configure(bg=BG_WIN)
+
+    fams = set(tkfont.families(root))
+    ui_family = "Schibsted Grotesk" if "Schibsted Grotesk" in fams else ("Segoe UI" if "Segoe UI" in fams else "TkDefaultFont")
+    mono_family = "JetBrains Mono" if "JetBrains Mono" in fams else ("Consolas" if "Consolas" in fams else "TkFixedFont")
 
     style = ttk.Style(root)
     try:
         style.theme_use("clam")
     except Exception:
         pass
-    style.configure("TFrame", background="#11161f")
-    style.configure("TLabel", background="#11161f", foreground="#e8edf4", font=("Segoe UI", 9))
-    style.configure("Muted.TLabel", background="#11161f", foreground="#9aa8bc", font=("Segoe UI", 8))
-    style.configure("Title.TLabel", background="#11161f", foreground="#e8edf4", font=("Segoe UI", 11, "bold"))
-    style.configure("TCheckbutton", background="#11161f", foreground="#e8edf4", font=("Segoe UI", 9))
-    style.map("TCheckbutton", background=[("active", "#11161f")])
-    style.configure("TButton", font=("Segoe UI", 9))
-    style.configure("Horizontal.TProgressbar", troughcolor="#202938", background="#5b77a6")
+    style.configure("Vertical.TScrollbar", background="#2a3342", troughcolor="#0b0f16", bordercolor="#0b0f16", arrowcolor="#aab4c5")
 
     events: "queue.Queue[tuple]" = queue.Queue()
     state = {
@@ -786,86 +892,299 @@ def launch_gui() -> int:
         "busy": False,
         "uploading": False,
         "log_open": False,
+        "error": None,
+        "pct": 0.0,
     }
 
-    main = ttk.Frame(root, padding=14)
-    main.pack(fill="both", expand=True)
+    # --- Left column: 380x540 dot grid + watch preview ---
+    left = tk.Canvas(root, width=380, height=540, bg=BG_WIN, highlightthickness=0, bd=0)
+    left.place(x=0, y=0)
 
-    # Top row: preview + info
-    top = ttk.Frame(main)
-    top.pack(fill="x", pady=(0, 10))
+    for dy in range(10, 540, 20):
+        for dx in range(10, 380, 20):
+            left.create_oval(dx - 1.2, dy - 1.2, dx + 1.2, dy + 1.2, fill=DOT_COLOR, outline="")
 
-    preview_label = tk.Label(top, bg="#000000", bd=1, relief="solid", width=160, height=194)
-    preview_label.pack(side="left", padx=(0, 14))
+    # Watch frame: 292x352, 10px bezel, 66px radius, 150x24 strap stub on top
+    watch_w, watch_h = 292, 352
+    bezel_t = 10
+    watch_r = 66
+    wx = (380 - watch_w) // 2  # 44
+    wy = 114                   # leaves empty heading space above strap
+
+    strap_w, strap_h = 150, 24
+    sx = (380 - strap_w) // 2  # 115
+    sy = wy - strap_h
+    left.create_polygon(
+        _top_round_rect_points(sx, sy, sx + strap_w, wy + 12, 9, steps=10),
+        fill=STRAP,
+        outline="",
+    )
+
+    _draw_round_rect(left, wx, wy, wx + watch_w, wy + watch_h, watch_r, fill=BEZEL, outline="", steps=16)
+    screen_x1, screen_y1 = wx + bezel_t, wy + bezel_t
+    screen_x2, screen_y2 = wx + watch_w - bezel_t, wy + watch_h - bezel_t
+    screen_w, screen_h = screen_x2 - screen_x1, screen_y2 - screen_y1  # 272x332
+    screen_r = watch_r - bezel_t  # 56
+    _draw_round_rect(left, screen_x1, screen_y1, screen_x2, screen_y2, screen_r, fill="#000000", outline="", steps=16)
+
     photo_ref = {"img": None}
+    preview_cx = (screen_x1 + screen_x2) // 2
+    preview_cy = (screen_y1 + screen_y2) // 2
+    preview_item = left.create_image(preview_cx, preview_cy, anchor="center")
 
-    meta = ttk.Frame(top)
-    meta.pack(side="left", fill="both", expand=True)
+    # --- Right column: 1px border + 379x540 panel ---
+    tk.Frame(root, bg=BORDER, width=1, height=540).place(x=380, y=0)
+    panel = tk.Frame(root, bg=BG_PANEL, width=379, height=540, highlightthickness=0, bd=0)
+    panel.place(x=381, y=0)
 
-    ttk.Label(meta, text=FACE_NAME, style="Title.TLabel").pack(anchor="w")
+    PAD_X = 28
+    CONTENT_W = 323  # 379 - 2 * 28
+
+    # Filename (18px bold)
+    filename_lbl = tk.Label(
+        panel,
+        text=FACE_NAME,
+        bg=BG_PANEL,
+        fg=TEXT,
+        font=(ui_family, 14, "bold"),
+        anchor="w",
+        justify="left",
+    )
+    # Match ~18px visual height across Windows/Linux DPI (use pixel size via -18)
+    filename_lbl.configure(font=(ui_family, -18, "bold"))
+    filename_lbl.place(x=PAD_X, y=30, width=CONTENT_W, height=28)
+
+    # Verification status row with Lucide "check" icon drawn on Canvas
+    verify_row = tk.Frame(panel, bg=BG_PANEL, highlightthickness=0, bd=0)
+    verify_row.place(x=PAD_X, y=68, width=CONTENT_W, height=22)
+
+    check_canvas = tk.Canvas(verify_row, width=16, height=16, bg=BG_PANEL, highlightthickness=0, bd=0)
+    # Lucide "check": M20 6 9 17l-5-5 scaled to 16x16
+    check_canvas.create_line(3.0, 8.6, 6.5, 12.1, 13.0, 4.4, fill=VERIFIED, width=2.2, capstyle="round", joinstyle="round")
+
     verify_var = tk.StringVar(value="Verifying embedded face...")
-    verify_lbl = tk.Label(meta, textvariable=verify_var, bg="#11161f", fg="#9aa8bc", font=("Segoe UI", 9, "bold"), anchor="w", justify="left", wraplength=270)
-    verify_lbl.pack(anchor="w", pady=(6, 4))
+    verify_lbl = tk.Label(
+        verify_row,
+        textvariable=verify_var,
+        bg=BG_PANEL,
+        fg=TEXT_MUTED,
+        font=(ui_family, -13, "bold"),
+        anchor="w",
+    )
+    verify_lbl.pack(side="left")
 
-    details_var = tk.StringVar(value="")
-    ttk.Label(meta, textvariable=details_var, style="Muted.TLabel", wraplength=270, justify="left").pack(anchor="w", pady=(0, 8))
+    def set_verify_ui(ok: bool | None, text: str) -> None:
+        verify_var.set(text)
+        if ok is True:
+            verify_lbl.pack_forget()
+            check_canvas.pack(side="left", padx=(0, 6))
+            verify_lbl.configure(fg=VERIFIED)
+            verify_lbl.pack(side="left")
+        elif ok is False:
+            check_canvas.pack_forget()
+            verify_lbl.configure(fg=DANGER)
+        else:
+            check_canvas.pack_forget()
+            verify_lbl.configure(fg=TEXT_MUTED)
 
-    status_var = tk.StringVar(value="Status: Dry run (simulated watch)")
-    status_lbl = tk.Label(meta, textvariable=status_var, bg="#11161f", fg="#7ee2a8", font=("Segoe UI", 9, "bold"), anchor="w", justify="left", wraplength=270)
-    status_lbl.pack(anchor="w", pady=(4, 2))
+    # Two-column details: Version, Size, Contents, CRC-16, SHA-256
+    detail_vars = {
+        "Version": tk.StringVar(value="—"),
+        "Size": tk.StringVar(value="—"),
+        "Contents": tk.StringVar(value="—"),
+        "CRC-16": tk.StringVar(value="—"),
+        "SHA-256": tk.StringVar(value="—"),
+    }
+    detail_y = 104
+    for key in ("Version", "Size", "Contents", "CRC-16", "SHA-256"):
+        tk.Label(
+            panel,
+            text=key,
+            bg=BG_PANEL,
+            fg=TEXT_MUTED,
+            font=(ui_family, -13),
+            anchor="w",
+        ).place(x=PAD_X, y=detail_y, width=88, height=22)
+        tk.Label(
+            panel,
+            textvariable=detail_vars[key],
+            bg=BG_PANEL,
+            fg=TEXT,
+            font=(ui_family, -13),
+            anchor="w",
+        ).place(x=PAD_X + 88, y=detail_y, width=CONTENT_W - 88, height=22)
+        detail_y += 26
 
-    bleak_var = tk.StringVar(value="")
-    bleak_lbl = tk.Label(meta, textvariable=bleak_var, bg="#11161f", fg="#fda4af", font=("Consolas", 8), anchor="w", justify="left", wraplength=270)
-    bleak_lbl.pack(anchor="w", pady=(2, 0))
+    # Inline notice (missing bleak / error message)
+    notice_var = tk.StringVar(value="")
+    notice_lbl = tk.Label(
+        panel,
+        textvariable=notice_var,
+        bg=BG_PANEL,
+        fg=DANGER,
+        font=(mono_family, -11),
+        anchor="nw",
+        justify="left",
+        wraplength=CONTENT_W,
+    )
+    notice_lbl.place(x=PAD_X, y=244, width=CONTENT_W, height=44)
 
-    # Controls
-    ctrl = ttk.Frame(main)
-    ctrl.pack(fill="x", pady=(0, 8))
+    # --- Collapsible log overlay inside fixed 760x540 panel ---
+    log_frame = tk.Frame(panel, bg=BORDER, highlightthickness=0, bd=0)
+    log_inner = tk.Frame(log_frame, bg="#0b0f16", highlightthickness=0, bd=0)
+    log_inner.place(x=1, y=1, width=CONTENT_W - 2, height=190)
 
-    dry_run_var = tk.BooleanVar(value=True)
-    dry_chk = ttk.Checkbutton(ctrl, text="Dry run (no Bluetooth)", variable=dry_run_var)
-    dry_chk.pack(side="left")
-
-    scan_btn = ttk.Button(ctrl, text="Scan for P86")
-    scan_btn.pack(side="right", padx=(6, 0))
-
-    # Progress bar
-    prog_var = tk.DoubleVar(value=0.0)
-    prog_bar = ttk.Progressbar(main, mode="determinate", maximum=100.0, variable=prog_var)
-    prog_bar.pack(fill="x", pady=(4, 2))
-
-    prog_text_var = tk.StringVar(value="Ready.")
-    ttk.Label(main, textvariable=prog_text_var, style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
-
-    # Action row
-    actions = ttk.Frame(main)
-    actions.pack(fill="x", pady=(0, 8))
-
-    flash_btn = ttk.Button(actions, text="Simulate flash (dry run)")
-    flash_btn.pack(side="left", fill="x", expand=True)
-
-    log_toggle_btn = ttk.Button(actions, text="Show log >")
-    log_toggle_btn.pack(side="right", padx=(8, 0))
-
-    # Collapsible log
-    log_frame = ttk.Frame(main)
     log_text = tk.Text(
-        log_frame,
-        height=10,
-        width=58,
+        log_inner,
         bg="#0b0f16",
         fg="#c5cfdb",
         insertbackground="#c5cfdb",
-        font=("Consolas", 8),
+        font=(mono_family, -11),
         relief="flat",
-        bd=1,
+        bd=0,
+        padx=8,
+        pady=6,
         state="disabled",
         wrap="word",
+        highlightthickness=0,
     )
-    log_scroll = ttk.Scrollbar(log_frame, command=log_text.yview)
+    log_scroll = ttk.Scrollbar(log_inner, command=log_text.yview)
     log_text.configure(yscrollcommand=log_scroll.set)
-    log_text.pack(side="left", fill="both", expand=True)
-    log_scroll.pack(side="right", fill="y")
+    log_text.place(x=0, y=0, width=CONTENT_W - 18, height=190)
+    log_scroll.place(x=CONTENT_W - 18, y=0, width=16, height=190)
+
+    # --- Bottom control block ---
+    dry_run_var = tk.BooleanVar(value=True)
+
+    def _canvas_button(parent, x, y, w, h, r, text, font_spec, on_click, *, primary=False):
+        c = tk.Canvas(parent, width=w, height=h, bg=BG_PANEL, highlightthickness=0, bd=0, takefocus=1, cursor="hand2")
+        c.place(x=x, y=y)
+        btn_state = {"text": text, "enabled": True, "hover": False, "focused": False}
+
+        def render():
+            c.delete("all")
+            if primary:
+                if not btn_state["enabled"]:
+                    fill, out, fg = "#232c3b", "", "#5c687a"
+                elif btn_state["hover"]:
+                    fill, out, fg = PRIMARY_HOVER, "", PRIMARY_TEXT
+                else:
+                    fill, out, fg = PRIMARY_BG, "", PRIMARY_TEXT
+                if btn_state["focused"] and btn_state["enabled"]:
+                    out = ACCENT
+                _draw_round_rect(c, 1, 1, w - 1, h - 1, r, fill=fill, outline=out, width=2 if out else 0)
+            else:
+                if not btn_state["enabled"]:
+                    fill, out, fg = BG_PANEL, "#242d3d", "#566275"
+                elif btn_state["hover"]:
+                    fill, out, fg = "#1e2636", "#415066", TEXT
+                else:
+                    fill, out, fg = BG_PANEL, BORDER, TEXT
+                if btn_state["focused"] and btn_state["enabled"]:
+                    out = ACCENT
+                _draw_round_rect(c, 1, 1, w - 1, h - 1, r, fill=fill, outline=out, width=1)
+            c.create_text(w / 2, h / 2, text=btn_state["text"], fill=fg, font=font_spec)
+
+        def invoke(_event=None):
+            if btn_state["enabled"]:
+                on_click()
+
+        c.bind("<Enter>", lambda _e: (btn_state.__setitem__("hover", True), render()))
+        c.bind("<Leave>", lambda _e: (btn_state.__setitem__("hover", False), render()))
+        c.bind("<Button-1>", invoke)
+        c.bind("<space>", invoke)
+        c.bind("<Return>", invoke)
+        c.bind("<FocusIn>", lambda _e: (btn_state.__setitem__("focused", True), render()))
+        c.bind("<FocusOut>", lambda _e: (btn_state.__setitem__("focused", False), render()))
+
+        def configure(*, text=None, enabled=None):
+            if text is not None:
+                btn_state["text"] = text
+            if enabled is not None:
+                btn_state["enabled"] = enabled
+                c.configure(cursor="hand2" if enabled else "arrow", takefocus=1 if enabled else 0)
+            render()
+
+        render()
+        return c, configure
+
+    # Dry run toggle switch (Canvas pill)
+    toggle_enabled = {"ok": True, "focused": False}
+    toggle_canvas = tk.Canvas(panel, width=44, height=24, bg=BG_PANEL, highlightthickness=0, bd=0, takefocus=1, cursor="hand2")
+    toggle_canvas.place(x=PAD_X, y=312)
+
+    def render_toggle():
+        toggle_canvas.delete("all")
+        on = dry_run_var.get()
+        track = TOGGLE_ON if on else TOGGLE_OFF
+        if not toggle_enabled["ok"]:
+            track = "#1f2736"
+        outline = ACCENT if toggle_enabled["focused"] else ""
+        _draw_round_rect(toggle_canvas, 1, 1, 43, 23, 11, fill=track, outline=outline, width=1 if outline else 0)
+        cx = 32 if on else 12
+        knob = "#e8ecf4" if (on and toggle_enabled["ok"]) else ("#aab4c5" if toggle_enabled["ok"] else "#566275")
+        toggle_canvas.create_oval(cx - 8, 12 - 8, cx + 8, 12 + 8, fill=knob, outline="")
+
+    def flip_toggle(_event=None):
+        if toggle_enabled["ok"]:
+            dry_run_var.set(not dry_run_var.get())
+
+    toggle_canvas.bind("<Button-1>", flip_toggle)
+    toggle_canvas.bind("<space>", flip_toggle)
+    toggle_canvas.bind("<Return>", flip_toggle)
+    toggle_canvas.bind("<FocusIn>", lambda _e: (toggle_enabled.__setitem__("focused", True), render_toggle()))
+    toggle_canvas.bind("<FocusOut>", lambda _e: (toggle_enabled.__setitem__("focused", False), render_toggle()))
+
+    dry_lbl = tk.Label(
+        panel,
+        text="Dry run (no Bluetooth)",
+        bg=BG_PANEL,
+        fg=TEXT,
+        font=(ui_family, -13),
+        anchor="w",
+        cursor="hand2",
+    )
+    dry_lbl.place(x=PAD_X + 52, y=313, height=22)
+    dry_lbl.bind("<Button-1>", flip_toggle)
+
+    # Status line + percentage
+    status_var = tk.StringVar(value="Ready, simulated watch")
+    status_lbl = tk.Label(
+        panel,
+        textvariable=status_var,
+        bg=BG_PANEL,
+        fg=TEXT_MUTED,
+        font=(ui_family, -13),
+        anchor="w",
+    )
+    status_lbl.place(x=PAD_X, y=358, width=CONTENT_W - 44, height=20)
+
+    pct_var = tk.StringVar(value="0%")
+    pct_lbl = tk.Label(
+        panel,
+        textvariable=pct_var,
+        bg=BG_PANEL,
+        fg=TEXT_MUTED,
+        font=(ui_family, -13),
+        anchor="e",
+    )
+    pct_lbl.place(x=PAD_X + CONTENT_W - 44, y=358, width=44, height=20)
+
+    # 6px Canvas progress bar
+    prog_canvas = tk.Canvas(panel, width=CONTENT_W, height=6, bg=BG_PANEL, highlightthickness=0, bd=0)
+    prog_canvas.place(x=PAD_X, y=386)
+
+    def set_progress(pct: float, color: str = VERIFIED) -> None:
+        pct = max(0.0, min(100.0, pct))
+        state["pct"] = pct
+        pct_var.set(f"{int(round(pct))}%")
+        prog_canvas.delete("all")
+        _draw_round_rect(prog_canvas, 0, 0, CONTENT_W, 6, 3, fill=BORDER, outline="")
+        if pct > 0.0:
+            fw = max(6.0, (CONTENT_W * pct) / 100.0)
+            _draw_round_rect(prog_canvas, 0, 0, fw, 6, 3, fill=color, outline="")
+
+    set_progress(0.0)
 
     def append_log(line: str) -> None:
         log_text.configure(state="normal")
@@ -876,78 +1195,83 @@ def launch_gui() -> int:
     def set_log_open(open_: bool) -> None:
         state["log_open"] = open_
         if open_:
-            log_frame.pack(fill="both", expand=True, pady=(4, 0))
-            log_toggle_btn.configure(text="Hide log v")
+            log_frame.place(x=PAD_X, y=100, width=CONTENT_W, height=192)
+            log_btn_cfg(text="Hide log")
         else:
-            log_frame.pack_forget()
-            log_toggle_btn.configure(text="Show log >")
+            log_frame.place_forget()
+            log_btn_cfg(text="Show log")
 
     def toggle_log() -> None:
         set_log_open(not state["log_open"])
-
-    log_toggle_btn.configure(command=toggle_log)
 
     def refresh_buttons() -> None:
         is_dry = dry_run_var.get()
         bleak_ok = has_bleak()
         if not is_dry and not bleak_ok:
-            bleak_var.set("bleak missing. Install with:\\n  python -m pip install bleak")
+            notice_var.set("bleak missing. Install with:\\npython -m pip install bleak")
+        elif state["error"]:
+            notice_var.set(state["error"])
         else:
-            bleak_var.set("")
+            notice_var.set("")
 
         if state["busy"]:
-            dry_chk.configure(state="disabled")
-            scan_btn.configure(state="disabled")
-            flash_btn.configure(state="disabled")
+            toggle_enabled["ok"] = False
+            toggle_canvas.configure(cursor="arrow", takefocus=0)
+            scan_btn_cfg(enabled=False)
+            flash_btn_cfg(enabled=False)
+            render_toggle()
             return
 
-        dry_chk.configure(state="normal")
+        toggle_enabled["ok"] = True
+        toggle_canvas.configure(cursor="hand2", takefocus=1)
+        render_toggle()
         if is_dry:
-            scan_btn.configure(state="disabled")
-            flash_btn.configure(text="Simulate flash (dry run)")
-            flash_btn.configure(state="normal" if state["verified"] else "disabled")
+            scan_btn_cfg(enabled=False)
+            flash_btn_cfg(text="Simulate flash", enabled=state["verified"])
         else:
-            scan_btn.configure(state="normal" if bleak_ok else "disabled")
-            flash_btn.configure(text="Flash to P86")
+            scan_btn_cfg(enabled=bleak_ok)
             can_flash = state["verified"] and state["fw_ok"] and bleak_ok and state["target"] is not None
-            flash_btn.configure(state="normal" if can_flash else "disabled")
+            flash_btn_cfg(text="Flash to P86", enabled=can_flash)
 
     def on_dry_run_toggle(*_args) -> None:
+        state["error"] = None
         if dry_run_var.get():
-            status_var.set("Status: Dry run (simulated watch)")
-            status_lbl.configure(fg="#7ee2a8")
+            status_var.set("Ready, simulated watch")
+            status_lbl.configure(fg=TEXT_MUTED)
+            set_progress(0.0)
         else:
             state["fw_ok"] = False
             state["target"] = None
             state["sw_rev"] = None
+            set_progress(0.0)
             if not has_bleak():
-                status_var.set("Status: bleak is not installed")
-                status_lbl.configure(fg="#fda4af")
+                status_var.set("bleak is not installed")
+                status_lbl.configure(fg=DANGER)
                 append_log("Missing dependency: bleak. Run: python -m pip install bleak")
             else:
-                status_var.set("Status: Click 'Scan for P86' to check watch firmware")
-                status_lbl.configure(fg="#9aa8bc")
+                status_var.set("Click 'Scan for P86' to check firmware")
+                status_lbl.configure(fg=TEXT_MUTED)
         refresh_buttons()
-
-    dry_run_var.trace_add("write", on_dry_run_toggle)
 
     def start_scan() -> None:
         if state["busy"] or dry_run_var.get():
             return
         if not has_bleak():
-            bleak_var.set("bleak missing. Install with:\\n  python -m pip install bleak")
-            status_var.set("Status: bleak is not installed")
-            status_lbl.configure(fg="#fda4af")
+            state["error"] = "bleak missing. Install with:\\npython -m pip install bleak"
+            status_var.set("bleak is not installed")
+            status_lbl.configure(fg=DANGER)
             set_log_open(True)
             append_log("Missing dependency: bleak. Run: python -m pip install bleak")
+            refresh_buttons()
             return
         state["busy"] = True
+        state["error"] = None
         state["fw_ok"] = False
         state["target"] = None
         state["sw_rev"] = None
-        status_var.set("Status: Searching for P86 (10s)...")
-        status_lbl.configure(fg="#e8edf4")
-        prog_text_var.set("Scanning Bluetooth and reading 0x2A28...")
+        status_var.set("Searching for P86 (10s)...")
+        status_lbl.configure(fg=TEXT)
+        set_progress(0.0)
         append_log("Scanning for a P86 watch over Bluetooth...")
         refresh_buttons()
 
@@ -959,8 +1283,6 @@ def launch_gui() -> int:
                 events.put(("scan_error", str(exc)))
 
         threading.Thread(target=worker, daemon=True).start()
-
-    scan_btn.configure(command=start_scan)
 
     def start_flash() -> None:
         if state["busy"] or not state["verified"]:
@@ -986,13 +1308,16 @@ def launch_gui() -> int:
         )
         if not messagebox.askyesno("Confirm flash to slot 0x07", warning, icon="warning"):
             append_log("ABORTED by user in confirmation dialog.")
-            prog_text_var.set("Aborted by user.")
+            status_var.set("Aborted by user")
+            status_lbl.configure(fg=TEXT_MUTED)
             return
 
         state["busy"] = True
+        state["error"] = None
         state["uploading"] = not is_dry
-        prog_var.set(0.0)
-        prog_text_var.set("Starting upload...")
+        status_var.set("Starting upload...")
+        status_lbl.configure(fg=TEXT)
+        set_progress(0.0, TOGGLE_ON)
         refresh_buttons()
 
         target = state["target"]
@@ -1017,7 +1342,11 @@ def launch_gui() -> int:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    flash_btn.configure(command=start_flash)
+    _scan_c, scan_btn_cfg = _canvas_button(panel, PAD_X + CONTENT_W - 110, 304, 110, 40, 8, "Scan for P86", (ui_family, -13), start_scan, primary=False)
+    _flash_c, flash_btn_cfg = _canvas_button(panel, PAD_X, 408, CONTENT_W, 48, 8, "Simulate flash", (ui_family, -14, "bold"), start_flash, primary=True)
+    _log_c, log_btn_cfg = _canvas_button(panel, PAD_X, 468, CONTENT_W, 44, 8, "Show log", (ui_family, -13), toggle_log, primary=False)
+
+    dry_run_var.trace_add("write", on_dry_run_toggle)
 
     def poll_events() -> None:
         try:
@@ -1028,35 +1357,35 @@ def launch_gui() -> int:
                     _, target, sw_rev, err = ev
                     state["busy"] = False
                     if err:
-                        status_var.set(f"Status: {err}")
-                        status_lbl.configure(fg="#fda4af")
-                        prog_text_var.set("Scan finished: watch not found.")
+                        state["error"] = err
+                        status_var.set("Watch not found")
+                        status_lbl.configure(fg=DANGER)
                         append_log(f"SCAN ERROR: {err}")
                         set_log_open(True)
                     elif sw_rev != EXPECTED_SW_REV:
                         state["target"] = target
                         state["sw_rev"] = sw_rev
                         state["fw_ok"] = False
-                        status_var.set(f"Wrong firmware: {sw_rev!r} (need {EXPECTED_SW_REV})")
-                        status_lbl.configure(fg="#fda4af")
-                        prog_text_var.set("Flash blocked: firmware mismatch.")
+                        state["error"] = f"Wrong firmware: {sw_rev!r} (need {EXPECTED_SW_REV})"
+                        status_var.set("Wrong firmware")
+                        status_lbl.configure(fg=DANGER)
                         append_log(f"Found {target.name} ({target.address}) - WRONG FIRMWARE: {sw_rev!r}")
                         set_log_open(True)
                     else:
                         state["target"] = target
                         state["sw_rev"] = sw_rev
                         state["fw_ok"] = True
-                        status_var.set(f"Found {target.name} ({target.address}) - {sw_rev}")
-                        status_lbl.configure(fg="#7ee2a8")
-                        prog_text_var.set("Watch verified. Ready to flash.")
+                        state["error"] = None
+                        status_var.set(f"Found {target.name} - {sw_rev}")
+                        status_lbl.configure(fg=VERIFIED)
                         append_log(f"Found {target.name} ({target.address}) - 0x2A28 = {sw_rev!r} (OK)")
                     refresh_buttons()
                 elif kind == "scan_error":
                     _, msg = ev
                     state["busy"] = False
-                    status_var.set("Status: Scan failed")
-                    status_lbl.configure(fg="#fda4af")
-                    prog_text_var.set(msg)
+                    state["error"] = msg
+                    status_var.set("Scan failed")
+                    status_lbl.configure(fg=DANGER)
                     append_log(f"SCAN ERROR: {msg}")
                     set_log_open(True)
                     messagebox.showerror("Scan failed", msg)
@@ -1064,38 +1393,37 @@ def launch_gui() -> int:
                 elif kind == "progress":
                     _, sent, total = ev
                     pct = 100.0 if total == 0 else (sent * 100.0) / total
-                    prog_var.set(pct)
-                    prog_text_var.set(f"Uploading {sent:,} / {total:,} B ({pct:.0f}%)")
+                    set_progress(pct, TOGGLE_ON)
+                    status_var.set(f"Uploading {sent:,} / {total:,} B")
+                    status_lbl.configure(fg=TEXT)
                 elif kind == "status":
                     _, msg = ev
-                    prog_text_var.set(msg)
+                    status_var.set(msg)
                     append_log(msg)
                 elif kind == "flash_done":
                     _, is_dry, sent_count, total, log, log_path = ev
                     state["busy"] = False
                     state["uploading"] = False
-                    prog_var.set(100.0)
+                    set_progress(100.0, VERIFIED)
                     for line in log:
                         append_log(line)
                     if is_dry:
-                        msg = f"DRY RUN OK: {sent_count} packets, {total:,} B. Nothing touched Bluetooth."
-                        prog_text_var.set(msg)
-                        status_var.set("Status: Dry run passed")
-                        status_lbl.configure(fg="#7ee2a8")
+                        status_var.set(f"Dry run OK ({sent_count} packets)")
+                        status_lbl.configure(fg=VERIFIED)
+                        append_log(f"DRY RUN OK: {sent_count} packets, {total:,} B. Nothing touched Bluetooth.")
                     else:
-                        msg = f"DONE. Check your wrist. Log: {log_path}"
-                        prog_text_var.set(msg)
-                        status_var.set("Status: Flash complete!")
-                        status_lbl.configure(fg="#7ee2a8")
-                        append_log(f"Saved log: {log_path}")
+                        status_var.set("Flash complete! Check your wrist.")
+                        status_lbl.configure(fg=VERIFIED)
+                        append_log(f"DONE. Saved log: {log_path}")
                     refresh_buttons()
                 elif kind == "flash_error":
                     _, msg = ev
                     state["busy"] = False
                     state["uploading"] = False
-                    status_var.set("Status: Upload failed")
-                    status_lbl.configure(fg="#fda4af")
-                    prog_text_var.set("Error during upload. See log.")
+                    state["error"] = msg
+                    set_progress(state["pct"], DANGER)
+                    status_var.set("Upload failed")
+                    status_lbl.configure(fg=DANGER)
                     append_log(f"ERROR: {msg}")
                     set_log_open(True)
                     messagebox.showerror("Flash failed", msg)
@@ -1116,34 +1444,40 @@ def launch_gui() -> int:
 
     root.protocol("WM_DELETE_WINDOW", on_close)
 
-    # Verify embedded face & render preview immediately on startup
+    # Verify embedded face & render aspect-fit preview immediately on startup
     try:
         payload, info = load_embedded_face(return_preview=True)
         state["payload"] = payload
         state["info"] = info
         state["verified"] = True
-        verify_var.set("Verified - safe to flash")
-        verify_lbl.configure(fg="#7ee2a8")
-        details_var.set(
-            f"ver=0x{info['ver']:04x} | {info['size']:,} B ({info['chunks']} chunks)\\n"
-            f"{info['groups']} groups, {info['unique_sprites']} sprites | CRC-16 0x{info['crc16']:04X}\\n"
-            f"SHA-256: {info['sha256'][:20]}..."
+        set_verify_ui(True, "Verified, safe to flash")
+        detail_vars["Version"].set(f"0x{info['ver']:04x}")
+        detail_vars["Size"].set(f"{info['size']:,} B ({info['chunks']} chunks)")
+        detail_vars["Contents"].set(f"{info['groups']} groups, {info['unique_sprites']} sprites")
+        detail_vars["CRC-16"].set(f"0x{info['crc16']:04X}")
+        detail_vars["SHA-256"].set(f"{info['sha256'][:20]}...")
+        ppm = preview_fit_rounded_ppm(
+            info["preview_rows"],
+            info["preview_w"],
+            info["preview_h"],
+            screen_w,
+            screen_h,
+            screen_r,
         )
-        ppm = preview_to_ppm(info["preview_rows"], info["preview_w"], info["preview_h"])
         img = tk.PhotoImage(data=ppm)
         photo_ref["img"] = img
-        preview_label.configure(image=img, width=info["preview_w"], height=info["preview_h"])
+        left.itemconfigure(preview_item, image=img)
         append_log(
             f"GATEKEEPER PASS: {FACE_NAME} | ver=0x{info['ver']:04x} | {info['size']} B | "
             f"CRC-16=0x{info['crc16']:04X} | sha256={info['sha256'][:16]}..."
         )
     except Exception as exc:
         state["verified"] = False
-        verify_var.set("VERIFICATION REJECTED")
-        verify_lbl.configure(fg="#fda4af")
-        status_var.set("Status: Refusing to flash")
-        status_lbl.configure(fg="#fda4af")
-        prog_text_var.set(str(exc))
+        state["error"] = str(exc)
+        set_verify_ui(False, "Verification rejected")
+        status_var.set("Refusing to flash")
+        status_lbl.configure(fg=DANGER)
+        set_progress(0.0, DANGER)
         append_log(f"REJECTED: {exc}")
         set_log_open(True)
         messagebox.showerror("Verification failed", str(exc))
