@@ -123,3 +123,24 @@ export async function buildTwoToneFace(cfg: TwoToneConfig): Promise<BuildOutput>
   const sha256 = await sha256Hex(bin);
   return { bin, sha256, report };
 }
+
+export function createBuildCoordinator(
+  build: (cfg: TwoToneConfig) => Promise<BuildOutput> = buildTwoToneFace,
+  verify: (bin: Uint8Array) => VerifyReport = simulateWatch,
+) {
+  let seq = 0;
+  return {
+    invalidate() {
+      seq++;
+    },
+    async run(cfg: TwoToneConfig): Promise<BuildOutput | null> {
+      const mySeq = ++seq;
+      const snapshot = { ...cfg };
+      const out = await build(snapshot);
+      if (mySeq !== seq) return null;
+      const report = verify(out.bin);
+      if (mySeq !== seq) return null;
+      return { bin: out.bin, sha256: out.sha256, report };
+    },
+  };
+}

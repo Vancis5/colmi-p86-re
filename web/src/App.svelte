@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import {
     buildTwoToneFace,
+    createBuildCoordinator,
     renderMockFrame,
     SCREEN_H,
     SCREEN_W,
@@ -148,7 +149,7 @@
     const v = normalizeHex((e.currentTarget as HTMLInputElement).value);
     if (v) {
       cfg[key] = v;
-      activePreset = null;
+      markEdited();
     }
   }
 
@@ -200,22 +201,22 @@
   };
 
   let cfg = $state<TwoToneConfig>({
-    bgColor: '#000000',
+    bgColor: '#080808',
     bgImage: null,
-    fontFamily: 'system-ui, -apple-system, sans-serif',
-    fontWeight: 600,
+    fontFamily: '"Unbounded", sans-serif',
+    fontWeight: 700,
     fontSize: 136,
     hourColor: '#f4f4f5',
     minColor: '#f59e0b',
     digitW: 103,
     digitH: 144,
-    hourY: 58,
-    minY: 246,
+    hourY: 92,
+    minY: 226,
     digitGap: 14,
   });
 
-  let activePreset = $state<string | null>('Two-Tone Minimal');
-  let selectedFont = $state('');
+  let activePreset = $state<string | null>(null);
+  let selectedFont = $state('Unbounded');
   let fontMenuOpen = $state(false);
   let fontLoading = $state(false);
   let customFontLabel = $state<string | null>(null);
@@ -224,10 +225,13 @@
   let dotsEl: HTMLCanvasElement;
   let ddEl: HTMLDivElement;
 
-  let mockTime = $state('1234');
+  let mockTime = $state('2359');
   let building = $state(false);
+  let buildDirty = $state(false);
   let buildResult = $state<BuildOutput | null>(null);
   let buildError = $state<string | null>(null);
+  const buildCoord = createBuildCoordinator();
+  let activeBuildToken = 0;
 
   let inspectResult = $state<{ name: string; report: VerifyReport; sha256: string; bin: Uint8Array } | null>(null);
   let inspectError = $state<string | null>(null);
@@ -253,6 +257,15 @@
     return `${(((val - min) / (max - min)) * 100).toFixed(2)}%`;
   }
 
+  function markDirty() {
+    buildCoord.invalidate();
+    activeBuildToken++;
+    building = false;
+    buildDirty = true;
+    buildError = null;
+    notice = null;
+  }
+
   function applyPreset(name: string) {
     activePreset = name;
     inspectResult = null;
@@ -260,10 +273,12 @@
     selectedFont = '';
     customFontLabel = null;
     Object.assign(cfg, PRESETS[name]);
+    markDirty();
   }
 
   function markEdited() {
     activePreset = null;
+    markDirty();
   }
 
   async function selectGoogleFont(name: string) {
@@ -273,6 +288,7 @@
     selectedFont = name;
     customFontLabel = null;
     activePreset = null;
+    markDirty();
     fontLoading = true;
     await ensureGoogleFont(font);
     try {
@@ -282,6 +298,7 @@
     }
     cfg.fontFamily = `"${font.name}", sans-serif`;
     cfg.fontWeight = font.weight;
+    markDirty();
     fontLoading = false;
   }
 
@@ -305,20 +322,27 @@
     renderMockFrame(canvasEl, cfg, mockTime);
   });
 
-  async function runBuild() {
+  async function runBuild(): Promise<BuildOutput | null> {
+    const token = ++activeBuildToken;
     inspectResult = null;
     inspectError = null;
     buildError = null;
     notice = null;
     building = true;
     try {
-      buildResult = await buildTwoToneFace(cfg);
+      const out = await buildCoord.run(cfg);
+      if (!out || token !== activeBuildToken) return null;
+      buildResult = out;
+      buildDirty = false;
+      return out;
     } catch (e) {
+      if (token !== activeBuildToken) return null;
       buildResult = null;
       buildError = e instanceof Error ? e.message : String(e);
       logOpen = true;
+      return null;
     } finally {
-      building = false;
+      if (token === activeBuildToken) building = false;
     }
   }
 
@@ -330,6 +354,7 @@
     const img = new Image();
     img.onload = () => {
       cfg.bgImage = img;
+      markDirty();
       URL.revokeObjectURL(url);
     };
     img.src = url;
@@ -348,6 +373,7 @@
     customFontLabel = file.name.replace(/\.(ttf|otf|woff2?)$/i, '');
     activePreset = null;
     cfg.fontFamily = `"${name}", sans-serif`;
+    markDirty();
     input.value = '';
   }
 
@@ -370,20 +396,22 @@
     input.value = '';
   }
 
-  function downloadBin() {
-    if (!activeBin) return;
-    const blob = new Blob([new Uint8Array(activeBin)], { type: 'application/octet-stream' });
+  async function downloadBin() {
+    const fresh = await runBuild();
+    if (!fresh) return;
+    const blob = new Blob([new Uint8Array(fresh.bin)], { type: 'application/octet-stream' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = inspectResult ? inspectResult.name : 'p86_twotone_0x0002.bin';
+    a.download = 'p86_twotone_0x0002.bin';
     a.click();
     URL.revokeObjectURL(a.href);
   }
 
-  function downloadFlasher() {
-    if (!activeBin || !activeReport || !activeSha) return;
-    const faceName = inspectResult ? inspectResult.name : 'p86_twotone_0x0002.bin';
-    const script = generateFlasherScript(activeBin, faceName, activeSha);
+  async function downloadFlasher() {
+    const fresh = await runBuild();
+    if (!fresh) return;
+    const faceName = 'p86_twotone_0x0002.bin';
+    const script = generateFlasherScript(fresh.bin, faceName, fresh.sha256);
     const blob = new Blob([script], { type: 'text/x-python;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -393,13 +421,15 @@
   }
 
   async function handleFlash() {
-    if (!activeBin || !activeReport || flashing) return;
+    if (flashing) return;
+    const fresh = await runBuild();
+    if (!fresh) return;
     flashing = true;
     flashPct = 0;
     bleLogs = [];
     notice = null;
     try {
-      await flashFaceBle(activeBin, {
+      await flashFaceBle(fresh.bin, {
         onLog: (m) => (bleLogs = [...bleLogs, m]),
         onProgress: (p) => (flashPct = p),
       });
@@ -556,7 +586,7 @@
     document.addEventListener('click', onDocClick);
     document.addEventListener('keydown', onDocKey);
 
-    runBuild();
+    selectGoogleFont('Unbounded').then(() => runBuild());
 
     // Fade out initial opaque curtain once app is mounted & fonts are ready
     const liftCurtain = () => {
@@ -891,7 +921,7 @@
             <input type="file" accept="image/*" onchange={onBgUpload} class="hidden" />
           </label>
           {#if cfg.bgImage}
-            <button type="button" class="btn" onclick={() => (cfg.bgImage = null)}>Clear</button>
+            <button type="button" class="btn" onclick={() => { cfg.bgImage = null; markDirty(); }}>Clear</button>
           {/if}
         </div>
       </div>
@@ -902,7 +932,11 @@
     <!-- Pinned action dock -->
     <div class="dock">
       <div
-        class={['dock-status', activeError && 'is-error', !activeError && !activeReport && 'is-idle']}
+        class={[
+          'dock-status',
+          activeError && 'is-error',
+          !activeError && (buildDirty || !activeReport) && 'is-idle',
+        ]}
         role="status"
         aria-live="polite"
       >
@@ -919,6 +953,13 @@
               <circle cx="12" cy="12" r="9" />
             </svg>
             <span>Verification failed</span>
+          {:else if buildDirty}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 8v4" />
+              <path d="M12 16h.01" />
+            </svg>
+            <span>Changes not compiled</span>
           {:else if activeReport && activeSha}
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M20 6 9 17l-5-5" />
@@ -932,7 +973,7 @@
           {/if}
         </span>
 
-        {#if !building && !activeError && activeReport && activeSha}
+        {#if !building && !activeError && !buildDirty && activeReport && activeSha}
           <span class="dock-status-meta">
             {activeReport.size.toLocaleString()} B · CRC 0x{activeReport.crc16.toString(16).toUpperCase().padStart(4, '0')}
           </span>
@@ -947,7 +988,7 @@
         <button
           type="button"
           class="btn btn-flash"
-          disabled={!activeBin || !activeReport || flashing}
+          disabled={building || flashing}
           onclick={handleFlash}
         >
           {flashing ? `Flashing ${flashPct}%…` : 'Flash to P86'}
@@ -956,7 +997,7 @@
         <button
           type="button"
           class="btn btn-flasher"
-          disabled={!activeBin || !activeReport || !activeSha}
+          disabled={building || flashing}
           onclick={downloadFlasher}
         >
           Download flasher
@@ -971,7 +1012,7 @@
         <button
           type="button"
           class="btn"
-          disabled={!activeBin || !activeReport}
+          disabled={building || flashing}
           onclick={downloadBin}
         >
           Download .bin

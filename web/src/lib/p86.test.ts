@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
+import { createBuildCoordinator, type BuildOutput, type TwoToneConfig } from './builder.ts';
 import { compileFace, decompileFace } from './compiler.ts';
 import { generateFlasherScript } from './flasher.ts';
 import { simulateWatch } from './verifier.ts';
@@ -106,4 +107,75 @@ test('generated Python flasher (.pyw) passes --dry-run and rejects broken twoton
     const bad = new Uint8Array(fs.readFileSync(badPath));
     assert.throws(() => generateFlasherScript(bad, 'twotone_big.bin', sha256(bad)), /background and g0\[0\] share offset 0xec/);
   }
+});
+
+test('export rebuilds changed config without pressing Compile, verifies, and drops stale late builds', async () => {
+  const defaultBin = new Uint8Array(fs.readFileSync(path.join(ROOT, 'faces/store_face_0.bin')));
+  const customBin = new Uint8Array(fs.readFileSync(path.join(ROOT, 'faces/store_face_1.bin')));
+  const defaultSha = sha256(defaultBin);
+  const customSha = sha256(customBin);
+  assert.notEqual(customSha, defaultSha);
+
+  const makeCfg = (hourColor: string): TwoToneConfig => ({
+    bgColor: '#000000',
+    bgImage: null,
+    fontFamily: 'system-ui, -apple-system, sans-serif',
+    fontWeight: 600,
+    fontSize: 136,
+    hourColor,
+    minColor: '#f59e0b',
+    digitW: 103,
+    digitH: 144,
+    hourY: 58,
+    minY: 246,
+    digitGap: 14,
+  });
+
+  const fakeBuild = async (c: TwoToneConfig): Promise<BuildOutput> => {
+    const bin = c.hourColor === '#f4f4f5' ? defaultBin : customBin;
+    return { bin, sha256: sha256(bin), report: simulateWatch(bin) };
+  };
+
+  const coord = createBuildCoordinator(fakeBuild, simulateWatch);
+
+  // 1. Initial mount build (default config)
+  const initial = await coord.run(makeCfg('#f4f4f5'));
+  assert.ok(initial);
+  assert.equal(initial.sha256, defaultSha);
+
+  // 2. Change config & export directly without manual Compile
+  const changed = await coord.run(makeCfg('#00ff88'));
+  assert.ok(changed);
+  assert.equal(changed.sha256, customSha);
+
+  const script = generateFlasherScript(changed.bin, 'p86_twotone_0x0002.bin', changed.sha256);
+  const b64Match = script.match(/FACE_B64 = """\n([\s\S]*?)\n"""/);
+  assert.ok(b64Match, 'FACE_B64 block missing from generated flasher');
+  const embedded = new Uint8Array(Buffer.from(b64Match[1].replace(/\s+/g, ''), 'base64'));
+  assert.notEqual(sha256(embedded), defaultSha, 'flasher embedded stale default bytes');
+  assert.equal(sha256(embedded), customSha, 'flasher embedded bytes do not match new build');
+
+  // 3. Stale build finishing late must be ignored (returns null)
+  let resolveOld!: (v: BuildOutput) => void;
+  const raceCoord = createBuildCoordinator(
+    (c) =>
+      c.hourColor === '#f4f4f5'
+        ? new Promise<BuildOutput>((r) => {
+            resolveOld = r;
+          })
+        : fakeBuild(c),
+    simulateWatch,
+  );
+  const oldPromise = raceCoord.run(makeCfg('#f4f4f5'));
+  const newOut = await raceCoord.run(makeCfg('#00ff88'));
+  assert.ok(newOut);
+  assert.equal(newOut.sha256, customSha);
+  resolveOld({ bin: defaultBin, sha256: defaultSha, report: simulateWatch(defaultBin) });
+  assert.equal(await oldPromise, null, 'late older build should be ignored');
+
+  // 4. Failed verification aborts export
+  const failCoord = createBuildCoordinator(fakeBuild, () => {
+    throw new Error('simulated verifier failure');
+  });
+  await assert.rejects(() => failCoord.run(makeCfg('#00ff88')), /simulated verifier failure/);
 });
