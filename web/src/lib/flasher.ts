@@ -559,7 +559,7 @@ def _render_progress(sent: int, total: int, width: int = 28) -> None:
 
 def _write_log(log: list[str]) -> Path:
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    path = Path.cwd() / f"p86_flash_{stamp}.log"
+    path = Path(__file__).resolve().parent / f"p86_flash_{stamp}.log"
     path.write_text("\\n".join(log) + "\\n", encoding="utf-8")
     return path
 
