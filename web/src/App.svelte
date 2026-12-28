@@ -387,7 +387,7 @@
     const blob = new Blob([script], { type: 'text/x-python;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `flash_${faceName.replace(/\.bin$/i, '').replace(/[^a-z0-9._-]+/gi, '_')}.py`;
+    a.download = `flash_${faceName.replace(/\.bin$/i, '').replace(/[^a-z0-9._-]+/gi, '_')}.pyw`;
     a.click();
     URL.revokeObjectURL(a.href);
   }

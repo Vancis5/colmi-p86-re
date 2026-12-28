@@ -69,7 +69,7 @@ test('TS verifier passes minimal_face_fixed.bin and rejects broken twotone_big.b
   }
 });
 
-test('generated Python flasher passes --dry-run and rejects broken twotone_big.bin', () => {
+test('generated Python flasher (.pyw) passes --dry-run and rejects broken twotone_big.bin', () => {
   const goodPath = path.join(ROOT, 'faces/store_face_0.bin');
   const good = new Uint8Array(fs.readFileSync(goodPath));
   const goodSha = sha256(good);
@@ -79,11 +79,17 @@ test('generated Python flasher passes --dry-run and rejects broken twotone_big.b
   assert.doesNotMatch(script, /CA:62:D7:A1:B0:FA/i);
   assert.match(script, /EXPECTED_SW_REV = "MOY-8H92-2\.0\.2"/);
   assert.match(script, /00002a28-0000-1000-8000-00805f9b34fb/);
+  assert.match(script, /BooleanVar\(value=True\)/);
+  assert.match(script, /WM_DELETE_WINDOW/);
+  assert.match(script, /python -m pip install bleak/);
+  assert.match(script, /tk\.PhotoImage/);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'p86-flasher-'));
-  const scriptPath = path.join(tmpDir, 'flash_store_face_0.py');
+  const scriptPath = path.join(tmpDir, 'flash_store_face_0.pyw');
   try {
     fs.writeFileSync(scriptPath, script, 'utf8');
+    // Compile entire file including tkinter GUI to catch syntax errors.
+    execFileSync('python3', ['-m', 'py_compile', scriptPath], { encoding: 'utf8' });
     const out = execFileSync('python3', [scriptPath, '--dry-run'], { encoding: 'utf8' });
     assert.match(out, /GATEKEEPER PASS:/);
     assert.match(out, /Uploading \[#+\] 100%/);
