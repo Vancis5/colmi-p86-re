@@ -420,7 +420,7 @@
     if (!g) return;
     g.setTransform(d, 0, 0, d, 0, 0);
     g.clearRect(0, 0, w, h);
-    g.globalAlpha = 0.4;
+    g.globalAlpha = 0.65;
     const R = 250;
     const S = 1.75;
     for (let y = 14; y < h; y += 28) {
