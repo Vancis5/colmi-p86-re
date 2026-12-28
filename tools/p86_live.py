@@ -8,7 +8,9 @@ import argparse
 import asyncio
 from pathlib import Path
 
-MAC = "CA:62:D7:A1:B0:FA"
+import os
+
+MAC = os.environ.get("P86_MAC", "00:00:00:00:00:00")
 FEE2, FEE3, FEE6 = (f"0000{x}-0000-1000-8000-00805f9b34fb" for x in ("fee2", "fee3", "fee6"))
 TOTAL, CHUNK, PACKET = 426_928, 10_240, 244
 DELAY, TIMEOUT = 0.018, 10.0

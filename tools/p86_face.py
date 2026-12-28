@@ -25,7 +25,9 @@ PACKET_DELAY_S = 0.018     # captured median 17.81 ms
 REPLY_TIMEOUT_S = 10.0
 CMD_PHOTO_FACE = 0x6E
 
-TARGET_MAC = "CA:62:D7:A1:B0:FA"
+import os
+
+TARGET_MAC = os.environ.get("P86_MAC", "00:00:00:00:00:00")
 UUID_FEE2 = "0000fee2-0000-1000-8000-00805f9b34fb"  # Write No Resp (commands)
 UUID_FEE3 = "0000fee3-0000-1000-8000-00805f9b34fb"  # Notify (replies / ACKs)
 UUID_FEE6 = "0000fee6-0000-1000-8000-00805f9b34fb"  # Write No Resp (file data)
