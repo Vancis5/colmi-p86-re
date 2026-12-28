@@ -4,6 +4,15 @@
  * and the full standalone simulate_watch() verifier from tools/verify_face.py.
  */
 import { simulateWatch } from './verifier.ts';
+import { SCHIBSTED_GROTESK_B64 } from './schibstedFonts.ts';
+
+function wrapLines(s: string, width = 76): string {
+  const lines: string[] = [];
+  for (let i = 0; i < s.length; i += width) {
+    lines.push(s.slice(i, i + width));
+  }
+  return lines.join('\n');
+}
 
 function toBase64Wrapped(bytes: Uint8Array, width = 76): string {
   const CHUNK = 8192;
@@ -11,12 +20,7 @@ function toBase64Wrapped(bytes: Uint8Array, width = 76): string {
   for (let i = 0; i < bytes.length; i += CHUNK) {
     bin += String.fromCharCode(...bytes.subarray(i, Math.min(i + CHUNK, bytes.length)));
   }
-  const b64 = btoa(bin);
-  const lines: string[] = [];
-  for (let i = 0; i < b64.length; i += width) {
-    lines.push(b64.slice(i, i + width));
-  }
-  return lines.join('\n');
+  return wrapLines(btoa(bin), width);
 }
 
 function pyStr(s: string): string {
@@ -62,6 +66,7 @@ import queue
 import struct
 import sys
 import threading
+import zlib
 
 FACE_NAME = ${pyStr(faceName)}
 FACE_SHA256 = ${pyStr(expectedSha256)}
@@ -84,6 +89,12 @@ BLOCKED = frozenset({
 FACE_B64 = """
 ${b64}
 """
+
+FONT_TTF_B64 = {
+    "regular": "${SCHIBSTED_GROTESK_B64.regular}",
+    "medium": "${SCHIBSTED_GROTESK_B64.medium}",
+    "bold": "${SCHIBSTED_GROTESK_B64.bold}",
+}
 
 
 def crc16(data: bytes) -> int:
@@ -544,8 +555,13 @@ def preview_to_ppm(rows, w: int, h: int) -> bytes:
     return f"P6\\n{w} {h}\\n255\\n".encode("ascii") + bytes(buf)
 
 
-def preview_fit_rounded_ppm(rows, src_w: int, src_h: int, box_w: int, box_h: int, radius: int) -> bytes:
-    """Scale RGBA preview keeping aspect ratio, centered in a rounded black screen."""
+def preview_fit_rounded_png(rows, src_w: int, src_h: int, box_w: int, box_h: int, radius: int) -> bytes:
+    """Scale RGBA preview keeping aspect ratio, centered in a rounded RGBA PNG mask.
+
+    Pixels outside the inner screen rounded rectangle have alpha=0 so the bezel stays fully visible.
+    """
+    import math
+
     scale = min(box_w / src_w, box_h / src_h)
     dst_w = max(1, int(round(src_w * scale)))
     dst_h = max(1, int(round(src_h * scale)))
@@ -555,45 +571,97 @@ def preview_fit_rounded_ppm(rows, src_w: int, src_h: int, box_w: int, box_h: int
     inner_x = box_w - radius
     inner_y = box_h - radius
 
-    buf = bytearray(box_w * box_h * 3)
+    raw = bytearray()
     for y in range(box_h):
+        raw.append(0)  # PNG filter type 0 (None)
         sy_in = y - oy
         dy = (radius - y - 0.5) if y < radius else ((y + 0.5 - inner_y) if y >= inner_y else 0.0)
-        row_off = y * box_w * 3
-        if 0 <= sy_in < dst_h:
+        has_img_row = 0 <= sy_in < dst_h
+        if has_img_row:
             fy = (sy_in + 0.5) * src_h / dst_h - 0.5
             y0 = max(0, min(src_h - 1, int(fy)))
             y1 = min(src_h - 1, y0 + 1)
             wy = max(0.0, min(1.0, fy - y0))
             r0 = rows[y0]
             r1 = rows[y1]
-            for x in range(box_w):
-                sx_in = x - ox
-                if sx_in < 0 or sx_in >= dst_w:
-                    continue
-                if dy > 0.0:
-                    dx = (radius - x - 0.5) if x < radius else ((x + 0.5 - inner_x) if x >= inner_x else 0.0)
-                    if dx > 0.0 and (dx * dx + dy * dy) > (r_f * r_f):
+        for x in range(box_w):
+            # Rounded-rect alpha with 1px anti-aliasing
+            mask_a = 255
+            if dy > 0.0:
+                dx = (radius - x - 0.5) if x < radius else ((x + 0.5 - inner_x) if x >= inner_x else 0.0)
+                if dx > 0.0:
+                    dist = math.hypot(dx, dy) - r_f
+                    if dist >= 0.5:
+                        raw.extend((0, 0, 0, 0))
                         continue
-                fx = (sx_in + 0.5) * src_w / dst_w - 0.5
-                x0 = max(0, min(src_w - 1, int(fx)))
-                x1 = min(src_w - 1, x0 + 1)
-                wx = max(0.0, min(1.0, fx - x0))
-                p00 = r0[x0]
-                p10 = r0[x1]
-                p01 = r1[x0]
-                p11 = r1[x1]
-                w00 = (1.0 - wx) * (1.0 - wy)
-                w10 = wx * (1.0 - wy)
-                w01 = (1.0 - wx) * wy
-                w11 = wx * wy
-                a = p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11
-                af = a / 255.0
-                idx = row_off + x * 3
-                buf[idx] = int((p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) * af)
-                buf[idx + 1] = int((p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) * af)
-                buf[idx + 2] = int((p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) * af)
-    return f"P6\\n{box_w} {box_h}\\n255\\n".encode("ascii") + bytes(buf)
+                    if dist > -0.5:
+                        mask_a = max(0, min(255, int(round((0.5 - dist) * 255.0))))
+            if has_img_row:
+                sx_in = x - ox
+                if 0 <= sx_in < dst_w:
+                    fx = (sx_in + 0.5) * src_w / dst_w - 0.5
+                    x0 = max(0, min(src_w - 1, int(fx)))
+                    x1 = min(src_w - 1, x0 + 1)
+                    wx = max(0.0, min(1.0, fx - x0))
+                    p00 = r0[x0]
+                    p10 = r0[x1]
+                    p01 = r1[x0]
+                    p11 = r1[x1]
+                    w00 = (1.0 - wx) * (1.0 - wy)
+                    w10 = wx * (1.0 - wy)
+                    w01 = (1.0 - wx) * wy
+                    w11 = wx * wy
+                    a = p00[3] * w00 + p10[3] * w10 + p01[3] * w01 + p11[3] * w11
+                    af = a / 255.0
+                    cr = int((p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11) * af)
+                    cg = int((p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11) * af)
+                    cb = int((p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11) * af)
+                    raw.extend((cr, cg, cb, mask_a))
+                    continue
+            # Screen background (black) inside rounded mask
+            raw.extend((0, 0, 0, mask_a))
+
+    def _chunk(tag: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", box_w, box_h, 8, 6, 0, 0, 0)
+    return b"\\x89PNG\\r\\n\\x1a\\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(bytes(raw))) + _chunk(b"IEND", b"")
+
+
+def _register_bundled_fonts() -> tuple[list[str], list[str]]:
+    """Extract bundled Schibsted Grotesk TTFs (400/500/700) and register privately on Windows."""
+    if sys.platform != "win32":
+        return [], []
+    import atexit
+    import ctypes
+    import tempfile
+
+    FR_PRIVATE = 0x10
+    gdi32 = ctypes.windll.gdi32
+    out_dir = Path(tempfile.gettempdir()) / "colmi_p86_flasher_fonts"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    loaded: list[str] = []
+    warnings: list[str] = []
+    for name, b64 in FONT_TTF_B64.items():
+        ttf_path = out_dir / f"SchibstedGrotesk-{name.capitalize()}.ttf"
+        raw = base64.b64decode(b64)
+        if not ttf_path.exists() or ttf_path.stat().st_size != len(raw):
+            ttf_path.write_bytes(raw)
+        added = gdi32.AddFontResourceExW(str(ttf_path), FR_PRIVATE, 0)
+        if added > 0:
+            loaded.append(str(ttf_path))
+        else:
+            warnings.append(f"WARNING: AddFontResourceExW returned 0 for {ttf_path.name}")
+
+    def _cleanup() -> None:
+        for p in loaded:
+            try:
+                gdi32.RemoveFontResourceExW(p, FR_PRIVATE, 0)
+            except Exception:
+                pass
+
+    atexit.register(_cleanup)
+    return loaded, warnings
 
 
 def load_embedded_face(return_preview: bool = False):
@@ -864,14 +932,55 @@ def launch_gui() -> int:
     TOGGLE_ON = "#5b77a6"
     TOGGLE_OFF = "#2a3342"
 
+    # Register bundled Schibsted Grotesk TTFs BEFORE creating Tk / any Tk fonts
+    font_loaded, font_warnings = _register_bundled_fonts()
+
     root = tk.Tk()
     root.title("Colmi P86 Flasher")
     root.geometry("760x540")
     root.resizable(False, False)
     root.configure(bg=BG_WIN)
 
-    fams = set(tkfont.families(root))
-    ui_family = "Schibsted Grotesk" if "Schibsted Grotesk" in fams else ("Segoe UI" if "Segoe UI" in fams else "TkDefaultFont")
+    fams = list(tkfont.families(root))
+    fams_lower = {f.lower(): f for f in fams}
+
+    def _pick_family(*candidates: str):
+        for cand in candidates:
+            hit = fams_lower.get(cand.lower())
+            if hit:
+                return hit
+        return None
+
+    base_fam = _pick_family("Schibsted Grotesk")
+    med_fam = _pick_family("Schibsted Grotesk Medium", "Schibsted Grotesk")
+    bold_fam = _pick_family("Schibsted Grotesk Bold", "Schibsted Grotesk")
+    if not base_fam:
+        sg_matches = [f for f in fams if "schibsted grotesk" in f.lower()]
+        if sg_matches:
+            base_fam = next((f for f in sg_matches if "medium" not in f.lower() and "bold" not in f.lower()), sg_matches[0])
+            med_fam = med_fam or next((f for f in sg_matches if "medium" in f.lower()), base_fam)
+            bold_fam = bold_fam or next((f for f in sg_matches if "bold" in f.lower()), base_fam)
+
+    if base_fam:
+        ui_regular = (base_fam, -13)
+        ui_medium = (med_fam, -13) if (med_fam and med_fam != base_fam) else (base_fam, -13)
+        ui_verify = (bold_fam, -13) if (bold_fam and bold_fam != base_fam) else (base_fam, -13, "bold")
+        ui_title = (bold_fam, -18) if (bold_fam and bold_fam != base_fam) else (base_fam, -18, "bold")
+        ui_btn_bold = (bold_fam, -14) if (bold_fam and bold_fam != base_fam) else (base_fam, -14, "bold")
+        font_warnings.append(
+            f"Loaded font families: regular={base_fam!r}, medium={med_fam!r}, bold={bold_fam!r} ({len(font_loaded)} TTFs registered)"
+        )
+    else:
+        fb = "Segoe UI" if "Segoe UI" in fams else "TkDefaultFont"
+        ui_regular = (fb, -13)
+        ui_medium = (fb, -13)
+        ui_verify = (fb, -13, "bold")
+        ui_title = (fb, -18, "bold")
+        ui_btn_bold = (fb, -14, "bold")
+        font_warnings.append(
+            f"WARNING: Schibsted Grotesk not found in tkinter.font.families(); fell back to {fb!r}."
+        )
+
     mono_family = "JetBrains Mono" if "JetBrains Mono" in fams else ("Consolas" if "Consolas" in fams else "TkFixedFont")
 
     style = ttk.Style(root)
@@ -946,12 +1055,10 @@ def launch_gui() -> int:
         text=FACE_NAME,
         bg=BG_PANEL,
         fg=TEXT,
-        font=(ui_family, 14, "bold"),
+        font=ui_title,
         anchor="w",
         justify="left",
     )
-    # Match ~18px visual height across Windows/Linux DPI (use pixel size via -18)
-    filename_lbl.configure(font=(ui_family, -18, "bold"))
     filename_lbl.place(x=PAD_X, y=30, width=CONTENT_W, height=28)
 
     # Verification status row with Lucide "check" icon drawn on Canvas
@@ -968,7 +1075,7 @@ def launch_gui() -> int:
         textvariable=verify_var,
         bg=BG_PANEL,
         fg=TEXT_MUTED,
-        font=(ui_family, -13, "bold"),
+        font=ui_verify,
         anchor="w",
     )
     verify_lbl.pack(side="left")
@@ -1002,7 +1109,7 @@ def launch_gui() -> int:
             text=key,
             bg=BG_PANEL,
             fg=TEXT_MUTED,
-            font=(ui_family, -13),
+            font=ui_regular,
             anchor="w",
         ).place(x=PAD_X, y=detail_y, width=88, height=22)
         tk.Label(
@@ -1010,7 +1117,7 @@ def launch_gui() -> int:
             textvariable=detail_vars[key],
             bg=BG_PANEL,
             fg=TEXT,
-            font=(ui_family, -13),
+            font=ui_regular,
             anchor="w",
         ).place(x=PAD_X + 88, y=detail_y, width=CONTENT_W - 88, height=22)
         detail_y += 26
@@ -1140,7 +1247,7 @@ def launch_gui() -> int:
         text="Dry run (no Bluetooth)",
         bg=BG_PANEL,
         fg=TEXT,
-        font=(ui_family, -13),
+        font=ui_medium,
         anchor="w",
         cursor="hand2",
     )
@@ -1154,7 +1261,7 @@ def launch_gui() -> int:
         textvariable=status_var,
         bg=BG_PANEL,
         fg=TEXT_MUTED,
-        font=(ui_family, -13),
+        font=ui_regular,
         anchor="w",
     )
     status_lbl.place(x=PAD_X, y=358, width=CONTENT_W - 44, height=20)
@@ -1165,7 +1272,7 @@ def launch_gui() -> int:
         textvariable=pct_var,
         bg=BG_PANEL,
         fg=TEXT_MUTED,
-        font=(ui_family, -13),
+        font=ui_regular,
         anchor="e",
     )
     pct_lbl.place(x=PAD_X + CONTENT_W - 44, y=358, width=44, height=20)
@@ -1342,9 +1449,9 @@ def launch_gui() -> int:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    _scan_c, scan_btn_cfg = _canvas_button(panel, PAD_X + CONTENT_W - 110, 304, 110, 40, 8, "Scan for P86", (ui_family, -13), start_scan, primary=False)
-    _flash_c, flash_btn_cfg = _canvas_button(panel, PAD_X, 408, CONTENT_W, 48, 8, "Simulate flash", (ui_family, -14, "bold"), start_flash, primary=True)
-    _log_c, log_btn_cfg = _canvas_button(panel, PAD_X, 468, CONTENT_W, 44, 8, "Show log", (ui_family, -13), toggle_log, primary=False)
+    _scan_c, scan_btn_cfg = _canvas_button(panel, PAD_X + CONTENT_W - 110, 304, 110, 40, 8, "Scan for P86", ui_medium, start_scan, primary=False)
+    _flash_c, flash_btn_cfg = _canvas_button(panel, PAD_X, 408, CONTENT_W, 48, 8, "Simulate flash", ui_btn_bold, start_flash, primary=True)
+    _log_c, log_btn_cfg = _canvas_button(panel, PAD_X, 468, CONTENT_W, 44, 8, "Show log", ui_medium, toggle_log, primary=False)
 
     dry_run_var.trace_add("write", on_dry_run_toggle)
 
@@ -1444,7 +1551,10 @@ def launch_gui() -> int:
 
     root.protocol("WM_DELETE_WINDOW", on_close)
 
-    # Verify embedded face & render aspect-fit preview immediately on startup
+    for fw_msg in font_warnings:
+        append_log(fw_msg)
+
+    # Verify embedded face & render aspect-fit rounded RGBA PNG preview
     try:
         payload, info = load_embedded_face(return_preview=True)
         state["payload"] = payload
@@ -1456,7 +1566,7 @@ def launch_gui() -> int:
         detail_vars["Contents"].set(f"{info['groups']} groups, {info['unique_sprites']} sprites")
         detail_vars["CRC-16"].set(f"0x{info['crc16']:04X}")
         detail_vars["SHA-256"].set(f"{info['sha256'][:20]}...")
-        ppm = preview_fit_rounded_ppm(
+        png = preview_fit_rounded_png(
             info["preview_rows"],
             info["preview_w"],
             info["preview_h"],
@@ -1464,7 +1574,7 @@ def launch_gui() -> int:
             screen_h,
             screen_r,
         )
-        img = tk.PhotoImage(data=ppm)
+        img = tk.PhotoImage(data=png)
         photo_ref["img"] = img
         left.itemconfigure(preview_item, image=img)
         append_log(

@@ -91,6 +91,10 @@ test('generated Python flasher (.pyw) passes --dry-run and rejects broken twoton
   assert.match(script, /Simulate flash/);
   assert.match(script, /Flash to P86/);
   assert.match(script, /Schibsted Grotesk/);
+  assert.match(script, /AddFontResourceExW/);
+  assert.match(script, /FR_PRIVATE = 0x10/);
+  assert.match(script, /FONT_TTF_B64/);
+  assert.match(script, /preview_fit_rounded_png/);
   assert.match(script, /create_line\(3\.0, 8\.6, 6\.5, 12\.1, 13\.0, 4\.4/);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'p86-flasher-'));
