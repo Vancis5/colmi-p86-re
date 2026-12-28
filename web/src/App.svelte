@@ -586,9 +586,7 @@
     document.addEventListener('click', onDocClick);
     document.addEventListener('keydown', onDocKey);
 
-    selectGoogleFont('Unbounded').then(() => runBuild());
-
-    // Fade out initial opaque curtain once app is mounted & fonts are ready
+    // Fade out initial opaque curtain once Unbounded font & initial build are ready
     const liftCurtain = () => {
       const curtain = document.getElementById('curtain');
       if (!curtain || curtain.dataset.lifted) return;
@@ -597,10 +595,19 @@
       curtain.style.pointerEvents = 'none';
       setTimeout(() => curtain.remove(), 650);
     };
-    const fallbackTimer = setTimeout(liftCurtain, 1200);
-    document.fonts?.ready.then(() => {
+    const fallbackTimer = setTimeout(liftCurtain, 3000);
+    (async () => {
+      try {
+        await document.fonts?.load('700 136px "Unbounded"', '0123456789');
+        await document.fonts?.ready;
+        loadedFonts.add('Unbounded:700');
+      } catch {
+        // Ignore offline/font load errors.
+      }
+      renderMockFrame(canvasEl, cfg, mockTime);
+      await runBuild();
       requestAnimationFrame(() => requestAnimationFrame(liftCurtain));
-    });
+    })();
 
     return () => {
       clearTimeout(fallbackTimer);
