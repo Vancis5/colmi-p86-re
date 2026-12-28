@@ -147,9 +147,14 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
 
     seen_types: set[int] = set()
     if elem_off == 0x00:
-        # Pure analog face (0 digit groups): widget stream starts at 0x10 with 01-00 bg
+        # Pure analog face (0 digit groups): widget stream starts at 0x10
         pos = 0x10
         n_groups = 0
+        if ver == 0x0023:
+            if b[pos : pos + 2] != b"\x01\x23" or b[pos + 6 : pos + 12] != b"\x01\x00\x01\x00\x01\x00":
+                raise ValueError(f"invalid pure-analog v0x0023 container header at 0x{pos:x}: {b[pos:pos+12].hex('-')}")
+            seen_types.add(0x23)
+            pos += 10  # skip 01-23 <u32> 01-00 01-00; now at 01-00 bg marker
     else:
         pos = elem_off
         if b[pos : pos + 2] != b"\x01\x01":
@@ -202,7 +207,7 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
                 raise ValueError(f"excessive zero padding ({len(rem)} B) before bg at 0x{pos:x}")
             break
         if ver == 0x0023 and rem.endswith(V23_TRAILER) and all(x == 0 for x in rem[: -len(V23_TRAILER)]):
-            if len(rem) - len(V23_TRAILER) > 4:
+            if len(rem) - len(V23_TRAILER) > 8:
                 raise ValueError(f"excessive zero padding before v0x0023 trailer at 0x{pos:x}")
             break
         if b[pos] != 0x01:
@@ -280,12 +285,14 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
                 raise ValueError(f"counter_09 unexpected trailing bytes: {b[pos+6:pos+15].hex('-')}")
             widgets.append(("counter_09", gid, cx, cy))
             pos += 15
-        elif wtype == 0x0A:  # Analog clock hand (17 B: hand_id, x, y, off, w, h, ffffffff)
+        elif wtype == 0x0A:  # Analog clock hand (17 B: hand_id, x, y, off, w, h, pivot_xy or ffffffff)
             if pos + 17 > bg_off:
                 raise ValueError(f"truncated hand_0a at 0x{pos:x}")
-            hid, hx, hy, aoff, aw, ah, tail = struct.unpack_from("<BHHIHHI", b, pos)
-            if hid not in (0, 1, 2) or tail != 0xFFFFFFFF:
-                raise ValueError(f"hand_0a invalid hand_id={hid} or tail=0x{tail:08x} at 0x{pos:x}")
+            hid, hx, hy, aoff, aw, ah, piv_x, piv_y = struct.unpack_from("<BHHIHHHH", b, pos)
+            if hid not in (0, 1, 2):
+                raise ValueError(f"hand_0a invalid hand_id={hid} at 0x{pos:x}")
+            if (piv_x, piv_y) != (0xFFFF, 0xFFFF) and not (piv_x < 368 and piv_y < 448):
+                raise ValueError(f"hand_0a[{hid}] invalid pivot=({piv_x},{piv_y}) at 0x{pos:x}")
             if hx + aw > 368 or hy + ah > 448:
                 raise ValueError(f"hand_0a[{hid}] at ({hx},{hy}) size {aw}x{ah} leaves 368x448 screen")
             _reg_asset(aoff, aw, ah, f"hand[{hid}]", data_start)
