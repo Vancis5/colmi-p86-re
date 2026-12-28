@@ -2,7 +2,7 @@
 """Send a store-format (0x74) face to a Colmi P86.
 
 Default is a dry run (no Bluetooth). Only --live touches the watch.
-Accepts only the original store_face_0.bin or the moved-digits build.
+--live accepts only the exact files whose SHA-256 is listed in ALLOWED.
 Writes go to FEE2 and FEE6 only, FEE3 is listen-only, nothing is retried.
 """
 import argparse
@@ -22,6 +22,10 @@ FEE2, FEE3, FEE6 = (f"0000{x}-0000-1000-8000-00805f9b34fb" for x in ("fee2", "fe
 CMD, CHUNK, PACKET = 0x74, 10_240, 244
 BLOCKED = frozenset({
     "a7c7565094d44fe8effa37dc6a1f83354acdbe0ae24069b84ea8612c9bc92918",  # twotone_big.bin (bootlooped watch)
+})
+# Add a hash by hand, only after checking the preview of that exact build.
+ALLOWED = frozenset({
+    "7e14f03d0e92e227bc21fc2fb15bdb20d319f90a51f36f0f88b2c8030a7f802b",  # store_face_0.bin (official)
 })
 DELAY, TIMEOUT = 0.018, 10.0
 HEAD = bytes.fromhex("feea20")
@@ -168,4 +172,7 @@ if __name__ == "__main__":
     parser.add_argument("face")
     args = parser.parse_args()
     payload = load_face(args.face)
+    digest = hashlib.sha256(payload).hexdigest()
+    if args.live and digest not in ALLOWED:
+        raise SystemExit(f"REJECTED for --live: hash not in ALLOWED.\n  {digest}")
     asyncio.run((live if args.live else dry_run)(payload))

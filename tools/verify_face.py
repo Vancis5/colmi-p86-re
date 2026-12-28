@@ -44,6 +44,8 @@ def _decode_rle_rgba(b: bytes, off: int, w: int, h: int, label: str) -> tuple[li
     for y in range(h):
         rel, packed = struct.unpack_from("<HH", b, off + y * 4)
         rlen = packed >> 5
+        if packed & 0x1F:  # zero in the official faces we measured
+            raise ValueError(f"{label}: row {y} has unknown low bits set (0x{packed & 0x1F:x})")
         if y == 0 and rel != expected_start:
             raise ValueError(f"{label}: row 0 rel=0x{rel:x} != h*4 (0x{expected_start:x})")
         if rel < prev_end:
@@ -188,9 +190,23 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
     # 4b. For 0x0023, always decode background image too (not just when --sim-png is set)
     bg_rows = None
     if ver == 0x0023:
-        # Note: uses store_face_0.bin's known layout offset 0x16E (not dynamic parsing)
+        # Only the 4-group layout of store_face_0.bin is mapped; refuse to guess others
+        if n_groups != 4:
+            raise ValueError(f"unmapped v0x0023 layout ({n_groups} groups, only 4 is supported)")
         bg_off, bg_w, bg_h = struct.unpack_from("<IHH", b, 0x16E)
         bg_rows, _ = _decode_rle_rgba(b, bg_off, bg_w, bg_h, "bg")
+
+    # 4c. Clock layout: group numbers must exist and every digit must fit on screen
+    if ver == 0x0023:
+        idx = b[0x2C4:0x2CA]
+        if any(g >= n_groups for g in idx):
+            raise ValueError(f"layout uses a missing digit group: {list(idx)}")
+        xy = struct.unpack_from("<8H", b, 0x2CA)
+        for i in range(4):
+            x, y = xy[i * 2], xy[i * 2 + 1]
+            for _off, w, h in groups[idx[2 + i]]:
+                if x + w > 368 or y + h > 448:
+                    raise ValueError(f"clock digit {i} at ({x},{y}) size {w}x{h} leaves the 368x448 screen")
 
     # 5. Composite mock 12:34 frame if requested
     if sim_png is not None:

@@ -16,16 +16,6 @@ BASE = Path(__file__).resolve().parent
 UPLOADER = BASE / "p86_store_v4.py"
 
 
-def allow_hash(bin_path: Path) -> str:
-    h = hashlib.sha256(bin_path.read_bytes()).hexdigest()
-    src = UPLOADER.read_text()
-    if h not in src:
-        marker = "}\nDELAY"
-        entry = f'    "{h}",  # {bin_path.name}\n'
-        UPLOADER.write_text(src.replace(marker, entry + marker, 1))
-    return h
-
-
 def patch_minimal(src: Path, dst: Path, twotone: bool = False) -> None:
     b = bytearray(src.read_bytes())
     g0_0 = struct.unpack_from("<IHH", b, 0x13)
@@ -81,7 +71,8 @@ def main() -> None:
     p_fix.add_argument("src", type=Path)
     p_fix.add_argument("dst", type=Path)
     p_fix.add_argument("--twotone", action="store_true")
-    p_fix.add_argument("--upload", action="store_true")
+    p_fix.add_argument("--upload", action="store_true", help="dry run unless --live is also given")
+    p_fix.add_argument("--live", action="store_true")
 
     args = ap.parse_args()
     if args.cmd == "upload":
@@ -89,7 +80,7 @@ def main() -> None:
     else:
         patch_minimal(args.src.resolve(), args.dst.resolve(), args.twotone)
         if args.upload:
-            sys.exit(upload(args.dst.resolve(), True))
+            sys.exit(upload(args.dst.resolve(), args.live))
 
 
 if __name__ == "__main__":

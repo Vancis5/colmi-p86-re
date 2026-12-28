@@ -102,8 +102,8 @@ python tools/render_preview.py faces/minimal_face_fixed.bin out.preview.png
 # 4. Dry-run upload simulation (no Bluetooth)
 python tools/p86_cli.py upload faces/minimal_face_fixed.bin
 
-# 5. Live upload to slot 7 (hard-locked by verify_face.simulate_watch)
-python tools/p86_cli.py upload faces/minimal_face_fixed.bin --live
+# 5. Live upload to slot 7 (file must pass verify_face.py AND be in ALLOWED in p86_store_v4.py)
+python tools/p86_cli.py upload faces/store_face_0.bin --live
 ```
 
 Before running `--live`, disconnect the watch from your phone (close COLMI Fit / nRF Connect) and wake the watch screen so Windows WinRT can discover it.
