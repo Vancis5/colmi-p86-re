@@ -1282,6 +1282,57 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
     )
     setup_err_lbl.place(x=PAD_X, y=376, width=CONTENT_W, height=28)
 
+    def _set_close_enabled(enabled: bool) -> None:
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
+            hmenu = ctypes.windll.user32.GetSystemMenu(hwnd, False)
+            if not hmenu:
+                return
+            SC_CLOSE = 0xF060
+            MF_BYCOMMAND = 0x0000
+            MF_ENABLED = 0x0000
+            MF_GRAYED = 0x0001
+            flags = MF_BYCOMMAND | (MF_ENABLED if enabled else MF_GRAYED)
+            ctypes.windll.user32.EnableMenuItem(hmenu, SC_CLOSE, flags)
+            ctypes.windll.user32.DrawMenuBar(hwnd)
+        except Exception:
+            pass
+
+    def _set_windows_power_guard(active: bool) -> None:
+        """Ask Windows to stay awake and warn on shutdown/restart strictly while uploading."""
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            ES_CONTINUOUS = 0x80000000
+            ES_SYSTEM_REQUIRED = 0x00000001
+            ES_DISPLAY_REQUIRED = 0x00000002
+            flags = ES_CONTINUOUS | (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED if active else 0)
+            ctypes.windll.kernel32.SetThreadExecutionState(flags)
+            hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
+            if active:
+                ctypes.windll.user32.ShutdownBlockReasonCreate(
+                    hwnd,
+                    "Colmi P86 watch-face upload in progress. Interrupting may bootloop the watch.",
+                )
+            else:
+                ctypes.windll.user32.ShutdownBlockReasonDestroy(hwnd)
+        except Exception:
+            pass
+
+    def _is_running() -> bool:
+        return bool(state["uploading"] or state["busy"] or state["installing"])
+
+    def _sync_close_button() -> None:
+        _set_close_enabled(not _is_running())
+        _set_windows_power_guard(bool(state["uploading"]))
+
+    import atexit
+    atexit.register(lambda: _set_windows_power_guard(False))
+
     def show_screen(name: str) -> None:
         state["screen"] = name
         if name == "setup":
@@ -1295,6 +1346,7 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
         if state["installing"]:
             return
         state["installing"] = True
+        _sync_close_button()
         setup_err_var.set("")
         setup_rows["bleak"]["sub"].set("Installing bleak...")
         setup_rows["bleak"]["sub_lbl"].configure(fg=TEXT)
@@ -1649,10 +1701,12 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
         render_toggle()
 
         if state["busy"]:
+            _sync_close_button()
             scan_btn_cfg(enabled=False)
             flash_btn_cfg(enabled=False)
             return
 
+        _sync_close_button()
         if is_dry:
             scan_btn_cfg(enabled=False)
             flash_btn_cfg(text="Simulate flash", enabled=state["verified"])
@@ -1787,6 +1841,7 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
                 if kind == "install_done":
                     _, ok, msg, res = ev
                     state["installing"] = False
+                    _sync_close_button()
                     if ok:
                         state["sim_missing_bleak"] = False
                         setup_err_var.set("")
@@ -1889,9 +1944,22 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
                 "Closing now could leave slot 0x07 incomplete and bootloop the watch.",
             )
             return
+        if state["installing"]:
+            messagebox.showwarning(
+                "Install in progress",
+                "Cannot close while installing bleak. Wait for pip to finish.",
+            )
+            return
+        if state["busy"]:
+            messagebox.showwarning(
+                "Operation in progress",
+                "Cannot close while the flasher is running. Wait for it to finish.",
+            )
+            return
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", on_close)
+    root.bind("<Alt-F4>", lambda _e: (on_close(), "break")[1])
 
     for fw_msg in font_warnings:
         append_log(fw_msg)
