@@ -76,37 +76,6 @@
   const FONT_GROUPS = [...new Set(GOOGLE_FONTS.map((f) => f.group))];
   const loadedFonts = new Set<string>();
 
-  async function selectGoogleFont(name: string) {
-    const font = GOOGLE_FONTS.find((f) => f.name === name);
-    if (!font) return;
-    selectedFont = name;
-    fontLoading = true;
-    const key = `${font.name}:${font.weight}`;
-    if (!loadedFonts.has(key)) {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      const familyParam = encodeURIComponent(font.name).replace(/%20/g, '+');
-      link.href = `https://fonts.googleapis.com/css2?family=${familyParam}:wght@${font.weight}&display=swap`;
-      document.head.appendChild(link);
-      await new Promise<void>((resolve) => {
-        link.addEventListener('load', () => resolve(), { once: true });
-        link.addEventListener('error', () => resolve(), { once: true });
-      });
-      loadedFonts.add(key);
-    }
-    try {
-      await document.fonts.load(`${font.weight} 120px "${font.name}"`, '0123456789');
-    } catch {
-      // Fall back silently if font fails to load offline.
-    }
-    cfg.fontFamily = `"${font.name}", sans-serif`;
-    cfg.fontWeight = font.weight;
-    fontLoading = false;
-  }
-
-  let selectedFont = $state('');
-  let fontLoading = $state(false);
-
   const PRESETS: Record<string, Partial<TwoToneConfig>> = {
     'Two-Tone Minimal': {
       bgColor: '#000000',
@@ -164,11 +133,16 @@
     digitGap: 14,
   });
 
+  let activePreset = $state<string | null>('Two-Tone Minimal');
+  let selectedFont = $state('');
+  let fontMenuOpen = $state(false);
+  let fontLoading = $state(false);
+  let customFontLabel = $state<string | null>(null);
+
   let canvasEl: HTMLCanvasElement;
-  let watchEl: HTMLDivElement;
-  let pageEl: HTMLDivElement;
-  let watchX = $state(202);
-  let watchY = $state(302);
+  let dotsEl: HTMLCanvasElement;
+  let ddEl: HTMLDivElement;
+
   let mockTime = $state('1234');
   let building = $state(false);
   let buildResult = $state<BuildOutput | null>(null);
@@ -184,12 +158,60 @@
   let activeBin = $derived(inspectResult ? inspectResult.bin : buildResult?.bin ?? null);
   let activeReport = $derived(inspectResult ? inspectResult.report : buildResult?.report ?? null);
   let activeSha = $derived(inspectResult ? inspectResult.sha256 : buildResult?.sha256 ?? null);
+  let activeError = $derived(buildError || inspectError);
+
+  let fontButtonLabel = $derived(
+    fontLoading
+      ? 'Loading font…'
+      : selectedFont || customFontLabel || 'Pick a Google Font'
+  );
+
+  function pct(val: number, min: number, max: number): string {
+    return `${(((val - min) / (max - min)) * 100).toFixed(2)}%`;
+  }
 
   function applyPreset(name: string) {
+    activePreset = name;
     inspectResult = null;
     inspectError = null;
     selectedFont = '';
+    customFontLabel = null;
     Object.assign(cfg, PRESETS[name]);
+  }
+
+  function markEdited() {
+    activePreset = null;
+  }
+
+  async function selectGoogleFont(name: string) {
+    const font = GOOGLE_FONTS.find((f) => f.name === name);
+    if (!font) return;
+    fontMenuOpen = false;
+    selectedFont = name;
+    customFontLabel = null;
+    activePreset = null;
+    fontLoading = true;
+    const key = `${font.name}:${font.weight}`;
+    if (!loadedFonts.has(key)) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      const familyParam = encodeURIComponent(font.name).replace(/%20/g, '+');
+      link.href = `https://fonts.googleapis.com/css2?family=${familyParam}:wght@${font.weight}&display=swap`;
+      document.head.appendChild(link);
+      await new Promise<void>((resolve) => {
+        link.addEventListener('load', () => resolve(), { once: true });
+        link.addEventListener('error', () => resolve(), { once: true });
+      });
+      loadedFonts.add(key);
+    }
+    try {
+      await document.fonts.load(`${font.weight} 120px "${font.name}"`, '0123456789');
+    } catch {
+      // Fall back silently if offline.
+    }
+    cfg.fontFamily = `"${font.name}", sans-serif`;
+    cfg.fontWeight = font.weight;
+    fontLoading = false;
   }
 
   $effect(() => {
@@ -228,7 +250,8 @@
   }
 
   function onBgUpload(ev: Event) {
-    const file = (ev.target as HTMLInputElement).files?.[0];
+    const input = ev.target as HTMLInputElement;
+    const file = input.files?.[0];
     if (!file) return;
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -237,21 +260,27 @@
       URL.revokeObjectURL(url);
     };
     img.src = url;
+    input.value = '';
   }
 
   async function onFontUpload(ev: Event) {
-    const file = (ev.target as HTMLInputElement).files?.[0];
+    const input = ev.target as HTMLInputElement;
+    const file = input.files?.[0];
     if (!file) return;
     const name = 'CustomP86Font';
     const face = new FontFace(name, await file.arrayBuffer());
     await face.load();
     document.fonts.add(face);
     selectedFont = '';
+    customFontLabel = file.name.replace(/\.(ttf|otf|woff2?)$/i, '');
+    activePreset = null;
     cfg.fontFamily = `"${name}", sans-serif`;
+    input.value = '';
   }
 
   async function onBinInspect(ev: Event) {
-    const file = (ev.target as HTMLInputElement).files?.[0];
+    const input = ev.target as HTMLInputElement;
+    const file = input.files?.[0];
     if (!file) return;
     inspectError = null;
     inspectResult = null;
@@ -263,6 +292,7 @@
     } catch (e) {
       inspectError = `${file.name}: ${e instanceof Error ? e.message : String(e)}`;
     }
+    input.value = '';
   }
 
   function downloadBin() {
@@ -292,51 +322,187 @@
     }
   }
 
-  function updateWatchCenter() {
-    if (!watchEl || !pageEl) return;
-    const wr = watchEl.getBoundingClientRect();
-    const pr = pageEl.getBoundingClientRect();
-    watchX = Math.round(wr.left - pr.left + wr.width / 2);
-    watchY = Math.round(wr.top - pr.top + wr.height / 2);
+  // Interactive dot grid on the watch stage
+  let dotX = 0;
+  let dotY = 0;
+  let dotK = 0;
+  let dotTarget = 0;
+  let dotRaf = 0;
+
+  function drawDots() {
+    dotRaf = 0;
+    const c = dotsEl;
+    if (!c) return;
+    const w = c.offsetWidth;
+    const h = c.offsetHeight;
+    if (!w || !h) return;
+    const d = window.devicePixelRatio || 1;
+    if (c.width !== w * d || c.height !== h * d) {
+      c.width = w * d;
+      c.height = h * d;
+    }
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    dotK = still ? dotTarget : dotK + (dotTarget - dotK) * 0.12;
+    if (Math.abs(dotTarget - dotK) < 0.01) {
+      dotK = dotTarget;
+    } else {
+      kickDots();
+    }
+    const g = c.getContext('2d');
+    if (!g) return;
+    g.setTransform(d, 0, 0, d, 0, 0);
+    g.clearRect(0, 0, w, h);
+    g.globalAlpha = 0.22;
+    const R = 250;
+    const S = 1.5;
+    for (let y = 14; y < h; y += 28) {
+      for (let x = 14; x < w; x += 28) {
+        let t = Math.max(0, 1 - Math.hypot(x - dotX, y - dotY) / R);
+        t = t * t * (3 - 2 * t) * dotK;
+        g.fillStyle = `rgb(${Math.round(82 + 72 * t)},${Math.round(96 + 78 * t)},${Math.round(118 + 90 * t)})`;
+        g.beginPath();
+        g.arc(x, y, 1.6 * (1 + S * t), 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+  }
+
+  function kickDots() {
+    if (!dotRaf) dotRaf = requestAnimationFrame(drawDots);
+  }
+
+  function onStagePointerMove(e: PointerEvent) {
+    const el = e.currentTarget as HTMLElement;
+    const r = el.getBoundingClientRect();
+    dotX = e.clientX - r.left;
+    dotY = e.clientY - r.top;
+    dotTarget = 1;
+    kickDots();
+  }
+
+  function onStagePointerLeave() {
+    dotTarget = 0;
+    kickDots();
+  }
+
+  // Custom overlay scrollbar matching mockup
+  function overlayScroll(box: HTMLElement) {
+    const sc = box.querySelector(':scope > .sc') as HTMLElement | null;
+    const thumb = box.querySelector(':scope > .thumb') as HTMLElement | null;
+    if (!sc || !thumb) return;
+
+    const size = () => {
+      const v = sc.clientHeight;
+      const all = sc.scrollHeight;
+      if (all <= v + 1) {
+        thumb.style.display = 'none';
+        return;
+      }
+      const len = Math.max(32, (v * v) / all - 8);
+      thumb.style.display = 'block';
+      thumb.style.height = `${len}px`;
+      thumb.style.transform = `translateY(${4 + (sc.scrollTop / (all - v || 1)) * (v - len - 8)}px)`;
+    };
+
+    const onScroll = () => size();
+    sc.addEventListener('scroll', onScroll, { passive: true });
+    const ro = new ResizeObserver(size);
+    ro.observe(sc);
+    Array.from(sc.children).forEach((child) => ro.observe(child));
+
+    let dragging = false;
+    let startY = 0;
+    let startTop = 0;
+
+    const onDown = (e: PointerEvent) => {
+      e.preventDefault();
+      dragging = true;
+      thumb.setPointerCapture(e.pointerId);
+      startY = e.clientY;
+      startTop = sc.scrollTop;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!dragging) return;
+      const denom = sc.clientHeight - thumb.offsetHeight - 8;
+      if (denom <= 0) return;
+      sc.scrollTop = startTop + ((e.clientY - startY) * (sc.scrollHeight - sc.clientHeight)) / denom;
+    };
+    const onUp = () => {
+      dragging = false;
+    };
+
+    thumb.addEventListener('pointerdown', onDown);
+    thumb.addEventListener('pointermove', onMove);
+    thumb.addEventListener('pointerup', onUp);
+    thumb.addEventListener('pointercancel', onUp);
+    size();
+
+    return () => {
+      sc.removeEventListener('scroll', onScroll);
+      ro.disconnect();
+      thumb.removeEventListener('pointerdown', onDown);
+      thumb.removeEventListener('pointermove', onMove);
+      thumb.removeEventListener('pointerup', onUp);
+      thumb.removeEventListener('pointercancel', onUp);
+    };
   }
 
   onMount(() => {
-    updateWatchCenter();
-    window.addEventListener('resize', updateWatchCenter);
+    const ro = new ResizeObserver(() => kickDots());
+    if (dotsEl) ro.observe(dotsEl);
+    kickDots();
+
+    const onDocClick = (e: MouseEvent) => {
+      if (fontMenuOpen && ddEl && !ddEl.contains(e.target as Node)) {
+        fontMenuOpen = false;
+      }
+    };
+    const onDocKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && fontMenuOpen) fontMenuOpen = false;
+    };
+    document.addEventListener('click', onDocClick);
+    document.addEventListener('keydown', onDocKey);
+
     runBuild();
-    return () => window.removeEventListener('resize', updateWatchCenter);
+
+    return () => {
+      ro.disconnect();
+      if (dotRaf) cancelAnimationFrame(dotRaf);
+      document.removeEventListener('click', onDocClick);
+      document.removeEventListener('keydown', onDocKey);
+    };
   });
 </script>
 
-<div
-  bind:this={pageEl}
-  class="page-bg"
-  style="--watch-x: {watchX}px; --watch-y: {watchY}px;"
->
-<!-- Top bar -->
-<header class="flex items-center justify-between px-8 py-10">
-  <h1 class="text-[20px] font-semibold tracking-tight text-[var(--text)]">Colmi P86 Face Studio</h1>
-  <p class="text-[13px] text-[var(--muted)]">368×448 · ver 0x0002 · Web Bluetooth 0x74</p>
-</header>
+<main class="app">
+  <!-- Left interactive stage -->
+  <section
+    class="stage"
+    onpointermove={onStagePointerMove}
+    onpointerleave={onStagePointerLeave}
+    aria-label="Watch face preview stage"
+  >
+    <canvas bind:this={dotsEl} class="dots" aria-hidden="true"></canvas>
 
-<!-- Main 3-column grid -->
-<main class="grid grid-cols-[340px_1fr_320px] items-start gap-5 px-8 pb-8">
-  <!-- Left column: watch preview -->
-  <section class="flex flex-col items-center gap-4">
-    <div bind:this={watchEl} class="watch-bezel">
-      <canvas
-        bind:this={canvasEl}
-        width={SCREEN_W}
-        height={SCREEN_H}
-        class="h-full w-full"
-      ></canvas>
+    <header class="stage-header">
+      <h1>Colmi P86 Face Studio</h1>
+      <span class="stage-meta">368×448, Web Bluetooth</span>
+    </header>
+
+    <div class="watch-wrap">
+      <div class="strap" aria-hidden="true"></div>
+      <div class="watch" role="img" aria-label={`Watch face preview showing ${mockTime.slice(0, 2)}:${mockTime.slice(2)}`}>
+        <canvas bind:this={canvasEl} width={SCREEN_W} height={SCREEN_H}></canvas>
+      </div>
     </div>
 
-    <div class="flex items-center gap-[6px]">
+    <div class="row time-row" role="group" aria-label="Preview time">
       {#each ['1234', '1009', '0856', '2359'] as t}
         <button
+          type="button"
+          class="btn font-mono"
+          aria-pressed={mockTime === t}
           onclick={() => (mockTime = t)}
-          class="btn font-mono text-[13px] {mockTime === t ? 'btn-light' : 'btn-time'}"
         >
           {t.slice(0, 2)}:{t.slice(2)}
         </button>
@@ -344,162 +510,290 @@
     </div>
   </section>
 
-  <!-- Middle column: 1. Design -->
-  <section class="card">
-    <h2 class="text-[18px] font-semibold text-[var(--text)]">1. Design</h2>
+  <!-- Right side panel -->
+  <aside class="sidebar" aria-label="Face settings">
+    <div class="ov panel-scroll" {@attach overlayScroll}>
+      <div class="sc body">
+        <!-- Presets -->
+        <div class="section-group">
+          <h2>Start from a preset</h2>
+          <div class="row">
+            {#each Object.keys(PRESETS) as name}
+              <button
+                type="button"
+                class="btn"
+                aria-pressed={activePreset === name}
+                onclick={() => applyPreset(name)}
+              >
+                {name}
+              </button>
+            {/each}
+          </div>
+        </div>
 
-    <!-- Presets row -->
-    <div class="flex flex-wrap gap-2">
-      {#each Object.keys(PRESETS) as name}
-        <button onclick={() => applyPreset(name)} class="btn btn-outline">
-          {name}
-        </button>
-      {/each}
-    </div>
+        <!-- Colors -->
+        <div class="section-group">
+          <h2>Colors</h2>
+          <div class="colors-row">
+            <label class="color-item">
+              <input
+                type="color"
+                bind:value={cfg.hourColor}
+                oninput={markEdited}
+                class="swatch-input"
+              />
+              <span class="color-meta">
+                <span class="color-label">Hours</span>
+                <span class="color-hex">{cfg.hourColor}</span>
+              </span>
+            </label>
 
-    <!-- Color pickers row -->
-    <div class="flex flex-wrap gap-5">
-      <label class="flex items-center gap-3 cursor-pointer">
-        <input type="color" bind:value={cfg.hourColor} class="swatch-input" />
-        <span class="flex flex-col leading-tight">
-          <span class="text-[13px] text-[var(--muted)]">Hours (g0)</span>
-          <span class="font-mono text-[13px] text-[var(--text)]">{cfg.hourColor}</span>
-        </span>
-      </label>
+            <label class="color-item">
+              <input
+                type="color"
+                bind:value={cfg.minColor}
+                oninput={markEdited}
+                class="swatch-input"
+              />
+              <span class="color-meta">
+                <span class="color-label">Minutes</span>
+                <span class="color-hex">{cfg.minColor}</span>
+              </span>
+            </label>
 
-      <label class="flex items-center gap-3 cursor-pointer">
-        <input type="color" bind:value={cfg.minColor} class="swatch-input" />
-        <span class="flex flex-col leading-tight">
-          <span class="text-[13px] text-[var(--muted)]">Minutes (g1)</span>
-          <span class="font-mono text-[13px] text-[var(--text)]">{cfg.minColor}</span>
-        </span>
-      </label>
+            <label class="color-item">
+              <input
+                type="color"
+                bind:value={cfg.bgColor}
+                oninput={markEdited}
+                class="swatch-input"
+              />
+              <span class="color-meta">
+                <span class="color-label">Background</span>
+                <span class="color-hex">{cfg.bgColor}</span>
+              </span>
+            </label>
+          </div>
+        </div>
 
-      <label class="flex items-center gap-3 cursor-pointer">
-        <input type="color" bind:value={cfg.bgColor} class="swatch-input" />
-        <span class="flex flex-col leading-tight">
-          <span class="text-[13px] text-[var(--muted)]">Background</span>
-          <span class="font-mono text-[13px] text-[var(--text)]">{cfg.bgColor}</span>
-        </span>
-      </label>
-    </div>
+        <!-- Font -->
+        <div class="section-group">
+          <h2>Font</h2>
+          <div class="grid-2">
+            <div class="dd" bind:this={ddEl}>
+              <button
+                type="button"
+                class="btn trig"
+                aria-haspopup="listbox"
+                aria-expanded={fontMenuOpen}
+                onclick={() => (fontMenuOpen = !fontMenuOpen)}
+              >
+                <span
+                  class="trig-label"
+                  style={selectedFont ? `font-family: "${selectedFont}", sans-serif` : ''}
+                >
+                  {fontButtonLabel}
+                </span>
+                <svg
+                  class="chev"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
 
-    <!-- Sliders 2-col grid -->
-    <div class="grid grid-cols-2 gap-x-6 gap-y-[14px]">
-      <label class="flex flex-col gap-1.5">
-        <span class="flex items-center justify-between text-[13px]">
-          <span class="text-[var(--muted)]">Font size</span>
-          <span class="font-mono text-[var(--text)]">{cfg.fontSize}px</span>
-        </span>
-        <input type="range" min="72" max="160" bind:value={cfg.fontSize} class="range-slider" />
-      </label>
+              {#if fontMenuOpen}
+                <div class="ov menu" {@attach overlayScroll} role="listbox" aria-label="Google Fonts">
+                  <div class="sc">
+                    {#each FONT_GROUPS as group}
+                      <div class="menu-group">{group}</div>
+                      {#each GOOGLE_FONTS.filter((f) => f.group === group) as font}
+                        <button
+                          type="button"
+                          class="menu-opt"
+                          aria-pressed={selectedFont === font.name}
+                          onclick={() => selectGoogleFont(font.name)}
+                        >
+                          <span>{font.name}</span>
+                          {#if selectedFont === font.name}
+                            <svg
+                              width="15"
+                              height="15"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="2.2"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d="M20 6 9 17l-5-5" />
+                            </svg>
+                          {/if}
+                        </button>
+                      {/each}
+                    {/each}
+                  </div>
+                  <i class="thumb" aria-hidden="true"></i>
+                </div>
+              {/if}
+            </div>
 
-      <label class="flex flex-col gap-1.5">
-        <span class="flex items-center justify-between text-[13px]">
-          <span class="text-[var(--muted)]">Hours Y</span>
-          <span class="font-mono text-[var(--text)]">{cfg.hourY}</span>
-        </span>
-        <input type="range" min="16" max="180" bind:value={cfg.hourY} class="range-slider" />
-      </label>
+            <label class="btn">
+              Load .ttf or .otf
+              <input type="file" accept=".ttf,.otf,.woff2" onchange={onFontUpload} class="hidden" />
+            </label>
+          </div>
+        </div>
 
-      <label class="flex flex-col gap-1.5">
-        <span class="flex items-center justify-between text-[13px]">
-          <span class="text-[var(--muted)]">Minutes Y</span>
-          <span class="font-mono text-[var(--text)]">{cfg.minY}</span>
-        </span>
-        <input type="range" min="160" max="300" bind:value={cfg.minY} class="range-slider" />
-      </label>
+        <!-- Size and position -->
+        <div class="section-group">
+          <h2>Size and position</h2>
+          <div class="grid-2">
+            <label class="slider-field">
+              <span class="slider-label">Font size</span>
+              <span class="slider-val">{cfg.fontSize} px</span>
+              <input
+                type="range"
+                min="72"
+                max="160"
+                bind:value={cfg.fontSize}
+                oninput={markEdited}
+                style="--slider-progress: {pct(cfg.fontSize, 72, 160)}"
+                class="range-slider"
+              />
+            </label>
 
-      <label class="flex flex-col gap-1.5">
-        <span class="flex items-center justify-between text-[13px]">
-          <span class="text-[var(--muted)]">Digit W</span>
-          <span class="font-mono text-[var(--text)]">{cfg.digitW}</span>
-        </span>
-        <input type="range" min="64" max="130" bind:value={cfg.digitW} class="range-slider" />
-      </label>
+            <label class="slider-field">
+              <span class="slider-label">Gap</span>
+              <span class="slider-val">{cfg.digitGap} px</span>
+              <input
+                type="range"
+                min="0"
+                max="40"
+                bind:value={cfg.digitGap}
+                oninput={markEdited}
+                style="--slider-progress: {pct(cfg.digitGap, 0, 40)}"
+                class="range-slider"
+              />
+            </label>
 
-      <label class="flex flex-col gap-1.5">
-        <span class="flex items-center justify-between text-[13px]">
-          <span class="text-[var(--muted)]">Digit H</span>
-          <span class="font-mono text-[var(--text)]">{cfg.digitH}</span>
-        </span>
-        <input type="range" min="80" max="180" bind:value={cfg.digitH} class="range-slider" />
-      </label>
+            <label class="slider-field">
+              <span class="slider-label">Hours Y</span>
+              <span class="slider-val">{cfg.hourY}</span>
+              <input
+                type="range"
+                min="16"
+                max="180"
+                bind:value={cfg.hourY}
+                oninput={markEdited}
+                style="--slider-progress: {pct(cfg.hourY, 16, 180)}"
+                class="range-slider"
+              />
+            </label>
 
-      <label class="flex flex-col gap-1.5">
-        <span class="flex items-center justify-between text-[13px]">
-          <span class="text-[var(--muted)]">Gap</span>
-          <span class="font-mono text-[var(--text)]">{cfg.digitGap}px</span>
-        </span>
-        <input type="range" min="0" max="40" bind:value={cfg.digitGap} class="range-slider" />
-      </label>
-    </div>
+            <label class="slider-field">
+              <span class="slider-label">Minutes Y</span>
+              <span class="slider-val">{cfg.minY}</span>
+              <input
+                type="range"
+                min="160"
+                max="300"
+                bind:value={cfg.minY}
+                oninput={markEdited}
+                style="--slider-progress: {pct(cfg.minY, 160, 300)}"
+                class="range-slider"
+              />
+            </label>
 
-    <!-- Full-width file buttons -->
-    <div class="flex flex-col gap-3">
-      <div class="flex gap-2">
-        <label class="btn btn-outline w-full">
-          Add background image
-          <input type="file" accept="image/*" onchange={onBgUpload} class="hidden" />
-        </label>
-        {#if cfg.bgImage}
-          <button onclick={() => (cfg.bgImage = null)} class="btn btn-outline shrink-0">Clear</button>
-        {/if}
+            <label class="slider-field">
+              <span class="slider-label">Digit width</span>
+              <span class="slider-val">{cfg.digitW}</span>
+              <input
+                type="range"
+                min="64"
+                max="130"
+                bind:value={cfg.digitW}
+                oninput={markEdited}
+                style="--slider-progress: {pct(cfg.digitW, 64, 130)}"
+                class="range-slider"
+              />
+            </label>
+
+            <label class="slider-field">
+              <span class="slider-label">Digit height</span>
+              <span class="slider-val">{cfg.digitH}</span>
+              <input
+                type="range"
+                min="80"
+                max="180"
+                bind:value={cfg.digitH}
+                oninput={markEdited}
+                style="--slider-progress: {pct(cfg.digitH, 80, 180)}"
+                class="range-slider"
+              />
+            </label>
+          </div>
+        </div>
+
+        <!-- Background image -->
+        <div class="row">
+          <label class="btn" style="flex: 1">
+            {cfg.bgImage ? 'Replace background image' : 'Add background image'}
+            <input type="file" accept="image/*" onchange={onBgUpload} class="hidden" />
+          </label>
+          {#if cfg.bgImage}
+            <button type="button" class="btn" onclick={() => (cfg.bgImage = null)}>Clear</button>
+          {/if}
+        </div>
       </div>
 
-      <label class="btn btn-outline w-full">
-        Load .ttf / .otf
-        <input type="file" accept=".ttf,.otf,.woff2" onchange={onFontUpload} class="hidden" />
-      </label>
+      <i class="thumb" aria-hidden="true"></i>
     </div>
 
-    <!-- Font picker -->
-    <label class="flex flex-col gap-2">
-      <span class="flex items-center justify-between text-[13px] text-[var(--muted)]">
-        <span>Google Font ({GOOGLE_FONTS.length})</span>
-        {#if fontLoading}
-          <span class="font-mono text-[11px] text-[var(--accent)]">Loading…</span>
-        {/if}
-      </span>
-      <select
-        value={selectedFont}
-        onchange={(e) => selectGoogleFont((e.currentTarget as HTMLSelectElement).value)}
-        class="field-input cursor-pointer"
+    <!-- Pinned action dock -->
+    <div class="dock">
+      <details
+        class={['verify-details', activeError && 'is-error', !activeError && !activeReport && 'is-idle']}
+        open={Boolean(activeError)}
       >
-        <option value="" disabled>Pick a font…</option>
-        {#each FONT_GROUPS as group}
-          <optgroup label={group}>
-            {#each GOOGLE_FONTS.filter((f) => f.group === group) as font}
-              <option value={font.name}>{font.name} ({font.weight})</option>
-            {/each}
-          </optgroup>
-        {/each}
-      </select>
-    </label>
+        <summary>
+          {#if building}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+            </svg>
+            <span>Compiling and verifying…</span>
+          {:else if activeError}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 9v4" />
+              <path d="M12 17h.01" />
+              <circle cx="12" cy="12" r="9" />
+            </svg>
+            <span>Verification rejected</span>
+          {:else if activeReport && activeSha}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+            <span>Verified, safe to flash</span>
+          {:else}
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+            </svg>
+            <span>Not yet verified</span>
+          {/if}
 
-    <!-- Font family -->
-    <label class="flex flex-col gap-2">
-      <span class="text-[13px] text-[var(--muted)]">Font family</span>
-      <input type="text" bind:value={cfg.fontFamily} class="field-input" />
-    </label>
-  </section>
-
-  <!-- Right column: 2. Verify & 3. Flash -->
-  <section class="flex flex-col gap-4">
-    <div class="card">
-      <h2 class="text-[18px] font-semibold text-[var(--text)]">2. Verify</h2>
-
-      <button onclick={runBuild} disabled={building} class="btn btn-light w-full">
-        {building ? 'Compiling…' : 'Compile & Verify'}
-      </button>
-
-      {#if buildError || inspectError}
-        <p class="font-mono text-[13px] text-rose-400">REJECTED: {buildError || inspectError}</p>
-      {:else if activeReport && activeSha}
-        <p class="flex items-center gap-2 font-mono text-[14px] font-bold text-[var(--success)]">
           <svg
-            width="18"
-            height="18"
+            class="chev"
+            width="16"
+            height="16"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -508,61 +802,61 @@
             stroke-linejoin="round"
             aria-hidden="true"
           >
-            <path d="M20 6 9 17l-5-5" />
+            <path d="m6 9 6 6 6-6" />
           </svg>
-          <span>PASS, safe to flash</span>
-        </p>
+        </summary>
 
-        <dl class="grid grid-cols-[auto_1fr] gap-y-2.5 font-mono text-[12px]">
-          <dt class="text-[var(--muted)]">Version</dt>
-          <dd class="text-right text-[var(--text)]">0x{activeReport.ver.toString(16).padStart(4, '0')}</dd>
+        {#if activeError}
+          <p class="verify-meta" style="color: var(--danger)">{activeError}</p>
+        {:else if activeReport && activeSha}
+          <p class="verify-meta">
+            Version 0x{activeReport.ver.toString(16).padStart(4, '0')},
+            {activeReport.size.toLocaleString()} B ({activeReport.chunks} chunks),
+            {activeReport.groups} groups, {activeReport.uniqueSprites} sprites,
+            CRC-16 0x{activeReport.crc16.toString(16).toUpperCase().padStart(4, '0')},
+            SHA-256 {activeSha.slice(0, 12)}…
+          </p>
+        {:else}
+          <p class="verify-meta">Click “Compile and verify” to build and validate the binary.</p>
+        {/if}
+      </details>
 
-          <dt class="text-[var(--muted)]">Size</dt>
-          <dd class="text-right text-[var(--text)]">{activeReport.size.toLocaleString()} B ({activeReport.chunks} chunks)</dd>
+      <div class="row">
+        <button
+          type="button"
+          class="btn btn-go"
+          disabled={!activeBin || !activeReport || flashing}
+          onclick={handleFlash}
+        >
+          {flashing ? `Flashing ${flashPct}%…` : 'Flash to P86'}
+        </button>
 
-          <dt class="text-[var(--muted)]">Sprites</dt>
-          <dd class="text-right text-[var(--text)]">{activeReport.groups} groups, {activeReport.uniqueSprites} sprites</dd>
+        <button
+          type="button"
+          class="btn"
+          disabled={!activeBin || !activeReport}
+          onclick={downloadBin}
+        >
+          Download .bin
+        </button>
+      </div>
 
-          <dt class="text-[var(--muted)]">CRC-16</dt>
-          <dd class="text-right text-[var(--text)]">0x{activeReport.crc16.toString(16).toUpperCase().padStart(4, '0')}</dd>
+      <div class="row">
+        <button type="button" class="btn" disabled={building} onclick={runBuild}>
+          {building ? 'Compiling…' : 'Compile and verify'}
+        </button>
 
-          <dt class="text-[var(--muted)]">SHA-256</dt>
-          <dd class="truncate text-right text-[var(--text)]" title={activeSha}>{activeSha.slice(0, 12)}…</dd>
-        </dl>
-      {:else}
-        <p class="font-mono text-[12px] text-[var(--muted)]">Run Compile &amp; Verify to check build.</p>
-      {/if}
-
-      <label class="btn btn-outline w-full">
-        Verify existing .bin
-        <input type="file" accept=".bin" onchange={onBinInspect} class="hidden" />
-      </label>
-    </div>
-
-    <div class="card">
-      <h2 class="text-[18px] font-semibold text-[var(--text)]">3. Flash</h2>
-
-      <button
-        onclick={handleFlash}
-        disabled={!activeBin || !activeReport || flashing}
-        class="btn btn-accent w-full"
-      >
-        {flashing ? `Flashing ${flashPct}%…` : 'Flash to P86 (BLE)'}
-      </button>
-
-      <button
-        onclick={downloadBin}
-        disabled={!activeBin || !activeReport}
-        class="btn btn-outline w-full"
-      >
-        Download .bin
-      </button>
+        <label class="btn">
+          Verify existing .bin
+          <input type="file" accept=".bin" onchange={onBinInspect} class="hidden" />
+        </label>
+      </div>
 
       {#if flashing || bleLogs.length > 0}
-        <div class="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-[11px] text-[var(--muted)]">
+        <div class="ble-log">
           {#if flashing}
-            <div class="mb-2 h-1.5 w-full overflow-hidden rounded bg-[#2b2b30]">
-              <div class="h-full bg-[var(--accent)] transition-all" style="width: {flashPct}%"></div>
+            <div class="ble-progress">
+              <div class="ble-progress-bar" style="width: {flashPct}%"></div>
             </div>
           {/if}
           {#each bleLogs as line}
@@ -571,6 +865,5 @@
         </div>
       {/if}
     </div>
-  </section>
+  </aside>
 </main>
-</div>
