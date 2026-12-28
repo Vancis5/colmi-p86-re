@@ -167,8 +167,9 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
         groups.append(entries)
 
     # 2b. Register all non-digit assets before decoding so every sprite is overlap-checked
+    layout_start = elem_off + elem_len
     if ver == 0x0002:
-        data_start = 0xEC
+        data_start = layout_start + 32 + (4 - (layout_start % 4))
         aoff, aw, ah = struct.unpack_from("<IHH", tbl, len(tbl) - 10)
         if (aw, ah) != (368, 448) or not (data_start <= aoff < prev_off):
             raise ValueError(f"bad background descriptor: {aw}x{ah} at 0x{aoff:x}")
@@ -237,12 +238,13 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
                 if x + w > 368 or y + h > 448:
                     raise ValueError(f"clock digit {i} at ({x},{y}) size {w}x{h} leaves the 368x448 screen")
     else:  # 0x0002
-        idx = b[0xC8:0xCC]
+        idx = b[layout_start : layout_start + 4]
         if any(g >= n_groups for g in idx):
             raise ValueError(f"v0x0002 layout uses a missing digit group: {list(idx)}")
-        if b[0xDC:0xEC] != bytes(16):
-            raise ValueError(f"v0x0002 unexpected bytes at 0xDC..0xEC: {b[0xDC:0xEC].hex('-')}")
-        xy = struct.unpack_from("<8H", b, 0xCC)
+        pad_bytes = b[layout_start + 20 : data_start]
+        if pad_bytes != bytes(len(pad_bytes)):
+            raise ValueError(f"v0x0002 unexpected bytes at 0x{layout_start+20:x}..0x{data_start:x}: {pad_bytes.hex('-')}")
+        xy = struct.unpack_from("<8H", b, layout_start + 4)
         for i in range(4):
             x, y = xy[i * 2], xy[i * 2 + 1]
             for _off, w, h in groups[idx[i]]:
@@ -262,8 +264,8 @@ def simulate_watch(b: bytes, sim_png: Path | None = None) -> dict:
         else:
             bg_off = struct.unpack_from("<I", tbl, len(tbl) - 10)[0]
             canvas = [list(row) for row in decoded[bg_off]]
-            tgroups = b[0xC8:0xCC]
-            txy = struct.unpack_from("<8H", b, 0xCC)
+            tgroups = b[layout_start : layout_start + 4]
+            txy = struct.unpack_from("<8H", b, layout_start + 4)
             for i, digit in enumerate((1, 2, 3, 4)):
                 d_off = groups[tgroups[i]][digit][0]
                 _blend(canvas, decoded[d_off], txy[i * 2], txy[i * 2 + 1])
