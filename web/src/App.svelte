@@ -420,14 +420,14 @@
     if (!g) return;
     g.setTransform(d, 0, 0, d, 0, 0);
     g.clearRect(0, 0, w, h);
-    g.globalAlpha = 0.65;
+    g.globalAlpha = 0.85;
     const R = 250;
     const S = 1.75;
     for (let y = 14; y < h; y += 28) {
       for (let x = 14; x < w; x += 28) {
         let t = Math.max(0, 1 - Math.hypot(x - dotX, y - dotY) / R);
         t = t * t * (3 - 2 * t) * dotK;
-        g.fillStyle = `rgb(${Math.round(104 + 92 * t)},${Math.round(122 + 92 * t)},${Math.round(150 + 96 * t)})`;
+        g.fillStyle = `rgb(${Math.round(124 + 86 * t)},${Math.round(142 + 86 * t)},${Math.round(170 + 80 * t)})`;
         g.beginPath();
         g.arc(x, y, 1.9 * (1 + S * t), 0, Math.PI * 2);
         g.fill();
