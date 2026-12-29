@@ -8,6 +8,8 @@ import os from 'node:os';
 import {
   computeClockCoords,
   createBuildCoordinator,
+  DAYS_FULL,
+  DAYS_SHORT,
   DIGIT_PAD,
   fitDigitLayout,
   SCREEN_H,
@@ -268,4 +270,11 @@ test('fitDigitLayout sizes cells from widest digit across 0-9 with padding and k
     const m = measureUltraWide(clamped.fontSize, String(d));
     assert.ok(m.left + m.right <= clamped.cellW - DIGIT_PAD * 2 + 0.5, `ultra-wide digit ${d} clipped`);
   }
+});
+
+test('weekday sprite arrays follow P86 0x04 SUN..SAT index order', () => {
+  assert.deepEqual(DAYS_SHORT, ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']);
+  assert.deepEqual(DAYS_FULL, ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']);
+  assert.equal(DAYS_SHORT[2], 'TUE');
+  assert.equal(DAYS_FULL[2], 'Tuesday');
 });

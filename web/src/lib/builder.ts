@@ -96,8 +96,8 @@ export interface DigitLayout {
   maxDescent: number;
 }
 
-const DAYS_SHORT = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
-const DAYS_FULL = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+export const DAYS_SHORT = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+export const DAYS_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
@@ -545,7 +545,7 @@ export function renderMockFrame(
     const w = Math.min(SCREEN_W, sc.weekdayFull ? Math.max(180, Math.round(sc.weekdaySize * 7.5)) : Math.max(96, Math.round(sc.weekdaySize * 4)));
     const h = Math.max(24, Math.round(sc.weekdaySize * 1.35));
     const wx = Math.max(0, Math.min(SCREEN_W - w, Math.round((SCREEN_W - w) / 2) + (sc.weekdayX ?? 0)));
-    ctx.fillText(sc.weekdayFull ? 'Wednesday' : 'WED', wx + w / 2, sc.weekdayY + h / 2);
+    ctx.fillText(sc.weekdayFull ? DAYS_FULL[3] : DAYS_SHORT[3], wx + w / 2, sc.weekdayY + h / 2);
   }
 
   const resolved = layout ?? computeDigitLayout(cfg);
