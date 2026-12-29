@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import {
+  buildFace,
   computeClockCoords,
   createBuildCoordinator,
   DAYS_FULL,
@@ -16,6 +17,7 @@ import {
   SCREEN_W,
   type BuildOutput,
   type DigitMetrics,
+  type StudioConfig,
   type TwoToneConfig,
 } from './builder.ts';
 import { compileFace, decompileFace } from './compiler.ts';
@@ -279,6 +281,113 @@ test('weekday sprite arrays follow P86 0x04 SUN..SAT index order', () => {
   assert.equal(DAYS_FULL[2], 'Tuesday');
 });
 
-test('TS verifier supports 0x0012 battery watch faces', () => {
-  assert.ok(SUPPORTED_VERSIONS.has(0x0012));
+test('0x0012 is rejected by verifier allowlist and telemetry stays 0x0009 even with batteryStyle pill', async () => {
+  assert.ok(!SUPPORTED_VERSIONS.has(0x0012));
+
+  const noop = () => {};
+  const makeStubCanvas = () => {
+    const canvas = {
+      width: 1,
+      height: 1,
+      getContext() {
+        return {
+          fillStyle: '#000000',
+          strokeStyle: '#000000',
+          font: '',
+          textAlign: 'center',
+          textBaseline: 'alphabetic',
+          lineWidth: 1,
+          globalAlpha: 1,
+          globalCompositeOperation: 'source-over',
+          filter: 'none',
+          save: noop,
+          restore: noop,
+          translate: noop,
+          scale: noop,
+          rotate: noop,
+          beginPath: noop,
+          closePath: noop,
+          moveTo: noop,
+          lineTo: noop,
+          bezierCurveTo: noop,
+          arc: noop,
+          ellipse: noop,
+          roundRect: noop,
+          fill: noop,
+          stroke: noop,
+          fillRect: noop,
+          clearRect: noop,
+          fillText: noop,
+          drawImage: noop,
+          putImageData: noop,
+          measureText: (t: string) => ({
+            width: Math.max(8, t.length * 10),
+            actualBoundingBoxLeft: Math.max(4, t.length * 5),
+            actualBoundingBoxRight: Math.max(4, t.length * 5),
+            actualBoundingBoxAscent: 16,
+            actualBoundingBoxDescent: 2,
+          }),
+          getImageData: (_x: number, _y: number, w: number, h: number) => ({
+            width: w,
+            height: h,
+            data: new Uint8ClampedArray(w * h * 4),
+          }),
+        };
+      },
+    };
+    return canvas;
+  };
+
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = { createElement: () => makeStubCanvas() };
+  try {
+    const cfg: StudioConfig = {
+      mode: 'telemetry',
+      bgColor: '#000000',
+      bgImage: null,
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      fontWeight: 600,
+      fontSize: 112,
+      hourColor: '#f4f4f5',
+      minColor: '#f59e0b',
+      digitW: 88,
+      digitH: 120,
+      hourY: 78,
+      minY: 208,
+      digitGap: 14,
+      weekdayColor: '#a1a1aa',
+      weekdaySize: 24,
+      weekdayY: 26,
+      weekdayFull: true,
+      statColor: '#4ade80',
+      statSize: 24,
+      statIconSize: 20,
+      statIconGap: 6,
+      stepsX: 110,
+      stepsY: 376,
+      calX: 258,
+      calY: 376,
+      batteryStyle: 'pill',
+      dialStyle: 'typography',
+      dialColor: '#27272a',
+      hourHandColor: '#f4f4f5',
+      minHandColor: '#f4f4f5',
+      secHandColor: '#f59e0b',
+      centerDotColor: '#f59e0b',
+      showSecHand: true,
+      animFrames: [],
+      animAccent: '#f59e0b',
+      animX: 0,
+      animY: 24,
+      animSize: 120,
+    };
+    const out = await buildFace(cfg);
+    assert.equal(out.report.ver, 0x0009);
+    const spec = decompileFace(out.bin);
+    assert.equal(spec.ver, 0x0009);
+    assert.ok(!spec.widgets.some((w) => w.type === 0x12));
+  } finally {
+    if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = prevDoc;
+  }
 });

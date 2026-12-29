@@ -483,14 +483,9 @@ function renderHandSprite(len: number, thick: number, color: string, style: Hand
   return imageDataToRaw(ctx.getImageData(0, 0, w, h));
 }
 
-function resolveBatteryBox(cfg: Partial<StudioConfig>): { style: Exclude<BatteryStyle, 'none'>; w: number; h: number; x: number; y: number } | null {
-  const style = cfg.batteryStyle ?? 'pill';
-  if (style === 'none') return null;
-  const w = Math.max(24, Math.min(SCREEN_W, Math.round(cfg.batteryW ?? (style === 'bar' ? 120 : 40))));
-  const h = Math.max(8, Math.min(64, Math.round(cfg.batteryH ?? (style === 'bar' ? 12 : 22))));
-  const x = Math.max(0, Math.min(SCREEN_W - w, Math.round((SCREEN_W - w) / 2) + (cfg.batteryX ?? 0)));
-  const y = Math.max(0, Math.min(SCREEN_H - h, Math.round(cfg.batteryY ?? 14)));
-  return { style, w, h, x, y };
+function resolveBatteryBox(_cfg: Partial<StudioConfig>): { style: Exclude<BatteryStyle, 'none'>; w: number; h: number; x: number; y: number } | null {
+  // Disabled until 0x12 is emitted inside a verified 0x0023 container (no official P86 face uses ver=0x0012).
+  return null;
 }
 
 function drawBatteryFrame(

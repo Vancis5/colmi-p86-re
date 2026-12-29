@@ -1,7 +1,7 @@
 /** Standalone read-back gatekeeper (exact TypeScript port of tools/verify_face.py).
  *  Zero compiler imports — parses raw bytes from offset 0 independently. */
 
-export const SUPPORTED_VERSIONS = new Set([0x0002, 0x0004, 0x0007, 0x0009, 0x000a, 0x000d, 0x0012, 0x001a, 0x0023]);
+export const SUPPORTED_VERSIONS = new Set([0x0002, 0x0004, 0x0007, 0x0009, 0x000a, 0x000d, 0x001a, 0x0023]);
 export const MAX_SLOT7_BYTES = 1_572_864;
 const V23_TRAILER = [0x04, 0x00, 0x80, 0x00, 0x01, 0x00, 0x00, 0x00];
 
