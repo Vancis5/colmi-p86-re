@@ -248,6 +248,29 @@
       calX: 258,
       calY: 368,
     },
+    'Pulse Orbit': {
+      mode: 'animated',
+      bgColor: '#09090b',
+      hourColor: '#f4f4f5',
+      minColor: '#f59e0b',
+      weekdayColor: '#a1a1aa',
+      animAccent: '#f59e0b',
+      animFrames: [],
+      fontFamily: '"Unbounded", sans-serif',
+      fontWeight: 700,
+      fontSize: 96,
+      digitW: 76,
+      digitH: 104,
+      digitGap: 12,
+      weekdayY: 160,
+      weekdaySize: 22,
+      weekdayFull: false,
+      hourY: 204,
+      minY: 316,
+      animX: 0,
+      animY: 24,
+      animSize: 120,
+    },
   };
 
   let cfg = $state<StudioConfig>({
@@ -292,6 +315,7 @@
     showSecHand: true,
     animFrames: [],
     animAccent: '#f59e0b',
+    animX: 0,
     animY: 24,
     animSize: 120,
   });
@@ -332,6 +356,7 @@
   }
 
   let mockTime = $state('2359');
+  let animFrameIdx = $state(0);
   let building = $state(false);
   let buildDirty = $state(false);
   let buildResult = $state<BuildOutput | null>(null);
@@ -510,11 +535,25 @@
       cfg.showSecHand,
       cfg.animFrames,
       cfg.animAccent,
+      cfg.animX,
       cfg.animY,
       cfg.animSize,
       mockTime,
+      animFrameIdx,
     ];
-    renderMockFrame(canvasEl, cfg, mockTime);
+    renderMockFrame(canvasEl, cfg, mockTime, undefined, animFrameIdx);
+  });
+
+  $effect(() => {
+    if (cfg.mode !== 'animated') {
+      animFrameIdx = 0;
+      return;
+    }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const id = setInterval(() => {
+      animFrameIdx = (animFrameIdx + 1) % Math.max(1, cfg.animFrames.length || 4);
+    }, 250);
+    return () => clearInterval(id);
   });
 
   async function runBuild(): Promise<BuildOutput | null> {
@@ -1382,6 +1421,19 @@
                 {/if}
 
                 {#if cfg.mode === 'animated'}
+                  <label class="slider-field">
+                    <span class="slider-label">Anim X</span>
+                    <span class="slider-val">{cfg.animX}</span>
+                    <input
+                      type="range"
+                      min="-152"
+                      max="152"
+                      bind:value={cfg.animX}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.animX, -152, 152)}"
+                      class="range-slider"
+                    />
+                  </label>
                   <label class="slider-field">
                     <span class="slider-label">Anim Y</span>
                     <span class="slider-val">{cfg.animY}</span>

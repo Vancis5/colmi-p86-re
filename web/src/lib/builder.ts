@@ -56,6 +56,7 @@ export interface StudioConfig extends TwoToneConfig {
   showSecHand: boolean;
   animFrames: HTMLImageElement[];
   animAccent: string;
+  animX: number;
   animY: number;
   animSize: number;
 }
@@ -429,31 +430,51 @@ function renderCenterPin(color: string): RawSprite {
   return imageDataToRaw(ctx.getImageData(0, 0, sz, sz));
 }
 
+function drawDefaultAnimFrame(
+  ctx: CanvasRenderingContext2D,
+  ax: number,
+  ay: number,
+  sz: number,
+  accent: string,
+  frameIdx: number,
+) {
+  const f = ((frameIdx % 4) + 4) % 4;
+  const cx = ax + sz / 2;
+  const cy = ay + sz / 2;
+  const r = sz * (0.22 + f * 0.07);
+  ctx.save();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+  const ang = (f * Math.PI) / 2 - Math.PI / 2;
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(cx + Math.cos(ang) * (sz * 0.36), cy + Math.sin(ang) * (sz * 0.36), 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 function renderDefaultAnimFrames(cfg: StudioConfig): RawSprite[] {
   const sz = cfg.animSize;
   const frames: RawSprite[] = [];
   for (let f = 0; f < 4; f++) {
     const [c, ctx] = makeCanvas(sz, sz);
     ctx.clearRect(0, 0, sz, sz);
-    const cx = sz / 2;
-    const cy = sz / 2;
-    const r = sz * (0.22 + f * 0.07);
-    ctx.strokeStyle = cfg.animAccent;
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.stroke();
-    const ang = (f * Math.PI) / 2 - Math.PI / 2;
-    ctx.fillStyle = cfg.animAccent;
-    ctx.beginPath();
-    ctx.arc(cx + Math.cos(ang) * (sz * 0.36), cy + Math.sin(ang) * (sz * 0.36), 7, 0, Math.PI * 2);
-    ctx.fill();
+    drawDefaultAnimFrame(ctx, 0, 0, sz, cfg.animAccent, f);
     frames.push(imageDataToRaw(ctx.getImageData(0, 0, sz, sz)));
   }
   return frames;
 }
 
-export function renderMockFrame(canvas: HTMLCanvasElement, cfg: TwoToneConfig & Partial<StudioConfig>, timeStr = '1234', layout?: DigitLayout) {
+export function renderMockFrame(
+  canvas: HTMLCanvasElement,
+  cfg: TwoToneConfig & Partial<StudioConfig>,
+  timeStr = '1234',
+  layout?: DigitLayout,
+  animFrameIdx = 0,
+) {
   const ctx = canvas.getContext('2d')!;
   drawBackground(ctx, cfg, SCREEN_W, SCREEN_H);
   const mode = cfg.mode ?? 'digital';
@@ -487,22 +508,12 @@ export function renderMockFrame(canvas: HTMLCanvasElement, cfg: TwoToneConfig & 
   if (mode === 'animated') {
     const sc = cfg as StudioConfig;
     const sz = sc.animSize;
-    const ax = Math.round((SCREEN_W - sz) / 2);
+    const ax = Math.max(0, Math.min(SCREEN_W - sz, Math.round((SCREEN_W - sz) / 2) + (sc.animX ?? 0)));
     const ay = Math.min(SCREEN_H - sz, Math.max(0, sc.animY));
     if (sc.animFrames.length > 0) {
-      ctx.drawImage(sc.animFrames[0], ax, ay, sz, sz);
+      ctx.drawImage(sc.animFrames[animFrameIdx % sc.animFrames.length], ax, ay, sz, sz);
     } else {
-      ctx.save();
-      ctx.strokeStyle = sc.animAccent;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(ax + sz / 2, ay + sz / 2, sz * 0.28, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = sc.animAccent;
-      ctx.beginPath();
-      ctx.arc(ax + sz / 2, ay + sz * 0.14, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      drawDefaultAnimFrame(ctx, ax, ay, sz, sc.animAccent, animFrameIdx);
     }
   }
 
@@ -616,7 +627,7 @@ export async function buildFace(cfg: StudioConfig): Promise<BuildOutput> {
       widgets.push({
         type: 0x1a,
         unk: 0,
-        x: Math.round((SCREEN_W - sz) / 2),
+        x: Math.max(0, Math.min(SCREEN_W - sz, Math.round((SCREEN_W - sz) / 2) + (cfg.animX ?? 0))),
         y: Math.min(SCREEN_H - sz, Math.max(0, cfg.animY)),
         sprites: animIds,
       });
@@ -679,6 +690,7 @@ export async function buildTwoToneFace(cfg: TwoToneConfig): Promise<BuildOutput>
     showSecHand: true,
     animFrames: [],
     animAccent: '#ff9f0a',
+    animX: 0,
     animY: 24,
     animSize: 120,
   });
