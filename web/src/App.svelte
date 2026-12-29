@@ -167,7 +167,7 @@
     { id: 'weekday', label: 'Weekday' },
     { id: 'telemetry', label: 'Telemetry' },
     { id: 'analog', label: 'Analog' },
-    { id: 'animated', label: 'Animated' },
+    { id: 'animated', label: 'Tap Cycle' },
   ];
 
   const PRESETS: Record<string, Partial<StudioConfig>> = {
@@ -1367,12 +1367,12 @@
                     ['bgColor', 'Background'],
                     ...(cfg.mode !== 'digital' ? [['weekdayColor', 'Weekday']] : []),
                     ...(cfg.mode === 'telemetry' ? [['statColor', 'Stats']] : []),
-                    ...(cfg.mode === 'animated' ? [['animAccent', 'Animation']] : []),
+                    ...(cfg.mode === 'animated' ? [['animAccent', 'Accent color']] : []),
                   ] as [key, label]}
                     <div class="color-item" style={key === 'bgColor' && cfg.bgImage ? 'opacity: 0.55' : undefined}>
                       <input
                         type="color"
-                        aria-label={`Pick ${label} color`}
+                        aria-label={key === 'animAccent' ? label : `Pick ${label} color`}
                         bind:value={cfg[key as ColorKey]}
                         oninput={markEdited}
                         class="swatch-input"
@@ -1593,7 +1593,7 @@
               {#if cfg.mode === 'animated'}
                 <div class="row">
                   <label class="btn" style="flex: 1">
-                    {cfg.animFrames.length ? `${cfg.animFrames.length} frames loaded` : 'Upload animation PNG frames'}
+                    {cfg.animFrames.length ? `${cfg.animFrames.length} images loaded (tap to cycle)` : 'Upload PNGs (1 per tap)'}
                     <input type="file" accept="image/*" multiple onchange={onAnimFramesUpload} class="hidden" />
                   </label>
                   {#if cfg.animFrames.length}
@@ -1891,7 +1891,7 @@
 
                 {#if cfg.mode === 'animated'}
                   <label class="slider-field">
-                    <span class="slider-label">Anim X</span>
+                    <span class="slider-label">Cycle X</span>
                     <span class="slider-val">{cfg.animX}</span>
                     <input
                       type="range"
@@ -1904,7 +1904,7 @@
                     />
                   </label>
                   <label class="slider-field">
-                    <span class="slider-label">Anim Y</span>
+                    <span class="slider-label">Cycle Y</span>
                     <span class="slider-val">{cfg.animY}</span>
                     <input
                       type="range"
@@ -1917,7 +1917,7 @@
                     />
                   </label>
                   <label class="slider-field">
-                    <span class="slider-label">Anim size</span>
+                    <span class="slider-label">Cycle size</span>
                     <span class="slider-val">{cfg.animSize} px</span>
                     <input
                       type="range"
