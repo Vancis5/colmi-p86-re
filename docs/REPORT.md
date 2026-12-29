@@ -289,7 +289,7 @@ Header `16 B` (`<HHIHHHH`): `ver, reserved=0xFFFF, prev_off, prev_w=200, prev_h=
 | `01 00` | `12 B` | Background at `(0,0)` or static overlay layer (`x, y, off, w, h`) |
 | `01 01` | `81 B` | Digit font group (`gid` + `10 × (off, w, h)`) |
 | `01 02` | `32 B` | 4-digit clock (`[g_h1, g_h2, g_m1, g_m2]` + `4×(x,y)` + `12` zero bytes) |
-| `01 04` | `61 B` | 7-day weekday sprites (`flag, x, y` + `7×(off, w, h)`) |
+| `01 04` | `61 B` | 7-day weekday sprites (`flag, x, y` + `7×(off, w, h)`); **order `SUN..SAT` (`0=SUN, 1=MON, 2=TUE, ..., 6=SAT`)**, hardware-verified 2026-12-29 |
 | `01 06` / `01 07` | `24 B` | HR / Steps counter (`gid, align, x, y` + `18` zero bytes) |
 | `01 08` | `40 B` | Distance counter + dot sprite (`gid, align, x, y` + `24` zeros + `(off, w, h)` + `2` zeros) |
 | `01 09` | `15 B` | Calories counter (`gid, align, x, y` + `9` zero bytes) |
@@ -299,7 +299,7 @@ Header `16 B` (`<HHIHHHH`): `ver, reserved=0xFFFF, prev_off, prev_w=200, prev_h=
 | `01 11` | `25 B` | AM/PM 2-state sprites (`flag, x1, y1, x2, y2` + `2×(off, w, h)`) |
 | `01 12` | `6+N*8 B` | Battery icon states (`unk, count, x, y` + `N×(off, w, h)`) |
 | `01 15` | `6 B` | Battery % counter (`gid, align, x, y`) |
-| `01 1A` | `6+N*8 B` | Frame animation (`unk, count, x, y` + `N×(off, w, h)`) |
+| `01 1A` | `6+N*8 B` | Tap-to-cycle image switcher (`unk, count, x, y` + `N×(off, w, h)`); confirmed on `tpl7_id1412.bin` (2026-12-29) — does NOT auto-animate, cycles on tap |
 | `01 1B` | `5+N*8 B` | Weather icon states (`count, x, y` + `N×(off, w, h)`) |
 | `01 1C` | `30 B` | Temp counter + 3 fixed symbols `-`, `°C`, `°F` (`gid, align, x, y` + `3×(off, w, h)`) |
 | `01 1E` | `10 B` | Interactive/region rect (`x, y, w, h, flag`) |
@@ -310,5 +310,10 @@ Header `16 B` (`<HHIHHHH`): `ver, reserved=0xFFFF, prev_off, prev_w=200, prev_h=
 - **54/54 official P86 faces PASS (0 rejected)** across all 8 mapped P86 versions (`0x0002`, `0x0004`, `0x0007`, `0x0009`, `0x000A`, `0x000D`, `0x001A`, `0x0023`), including all 35 diverse `tpls=141` faces across all 8 store tags, `store_face_0/1`, `minimal_face_fixed`, `twotone_face_4`, `typography_p86_11777`, `new_id11772` (21-bit RLE > 64 KB), and `tpl7_id1412` (`0x001A` animation).
 - **REJECTED:** `archive/twotone_big.bin` (`background and g0[0] share offset 0xec`).
 
+### Hardware Wrist-Test Findings (2026-12-29, `MOY-8H92-2.0.2`, MTU `517`)
+- **All 5 `builder.ts` modes flashed cleanly to slot 7** (`0x0002` digital, `0x0004` weekday, `0x0009` telemetry, `0x000A` analog, `0x001A` animated) with exact CRC matches and `RX 0x29 0x07` confirmation.
+- **`0x04` weekday order:** Verified as **`SUN..SAT`** (`0=SUN, 1=MON, 2=TUE, ..., 6=SAT`) on both `store_face_0.bin` and live P86 hardware. Fixed in `web/src/lib/builder.ts` (`1325f84`) and re-verified on watch (`08:44 Tuesday`).
+- **`0x1A` widget behavior:** Confirmed on official `tpl7_id1412.bin` (`ver=0x001a`, `prefix=00-02-00-00`, `unk=0`, `count=4`) — it is a **tap-to-cycle image switcher**, NOT an auto-playing animation. Tapping the sprite cycles through the 4 frames.
+
 ### Remaining Unknowns
-- Exact semantics of the `00-02-00-00` 4-byte prefix on `ver=0x001A` animations (only 1 sample observed so far).
+- Exact semantics of the `00-02-00-00` 4-byte prefix and `unk` byte on `ver=0x001A` tap-to-cycle widgets.
