@@ -407,6 +407,32 @@
       : selectedFont || customFontLabel || 'Pick a Google Font'
   );
 
+  function parseHexRgb(hex: string): [number, number, number] {
+    const clean = hex.replace('#', '');
+    return [
+      parseInt(clean.slice(0, 2), 16) || 0,
+      parseInt(clean.slice(2, 4), 16) || 0,
+      parseInt(clean.slice(4, 6), 16) || 0,
+    ];
+  }
+
+  function relLuminance(r: number, g: number, b: number): number {
+    const lin = (c: number) => {
+      const s = c / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  }
+
+  let dialContrast = $derived.by(() => {
+    const [br, bg, bb] = parseHexRgb(cfg.bgColor);
+    const [dr, dg, db] = parseHexRgb(cfg.dialColor);
+    const a = Math.max(0, Math.min(1, (cfg.dialOpacity ?? 100) / 100));
+    const l1 = relLuminance(br, bg, bb);
+    const l2 = relLuminance(dr * a + br * (1 - a), dg * a + bg * (1 - a), db * a + bb * (1 - a));
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  });
+
   function pct(val: number, min: number, max: number): string {
     return `${(((val - min) / (max - min)) * 100).toFixed(2)}%`;
   }
@@ -1264,6 +1290,11 @@
                   {/each}
                 {/if}
               </div>
+              {#if cfg.mode === 'analog' && cfg.dialStyle !== 'none' && !cfg.bgImage && dialContrast < 3}
+                <p class="image-hint" style="color: var(--accent, #f59e0b); margin-top: 6px" role="status">
+                  Low marker contrast ({dialContrast.toFixed(1)}:1) — may be hard to read on the watch.
+                </p>
+              {/if}
             </div>
 
             <!-- Font -->
