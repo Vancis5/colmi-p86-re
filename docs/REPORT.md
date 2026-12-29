@@ -299,7 +299,7 @@ Header `16 B` (`<HHIHHHH`): `ver, reserved=0xFFFF, prev_off, prev_w=200, prev_h=
 | `01 11` | `25 B` | AM/PM 2-state sprites (`flag, x1, y1, x2, y2` + `2×(off, w, h)`) |
 | `01 12` | `6+N*8 B` | Battery icon states (`unk, count, x, y` + `N×(off, w, h)`) |
 | `01 15` | `6 B` | Battery % counter (`gid, align, x, y`) |
-| `01 1A` | `6+N*8 B` | Tap-to-cycle image switcher (`unk, count, x, y` + `N×(off, w, h)`); confirmed on `tpl7_id1412.bin` (2026-12-29) — does NOT auto-animate, cycles on tap |
+| `01 1A` | `6+N*8 B` | Multi-frame widget (`unk, count, x, y` + `N×(off, w, h)`); `VERIFIED` on `tpl7_id1412.bin` on this P86 (`MOY-8H92-2.0.2`): does not auto-animate, tapping cycles the 4 images (not yet generalized to other `0x1A` faces) |
 | `01 1B` | `5+N*8 B` | Weather icon states (`count, x, y` + `N×(off, w, h)`) |
 | `01 1C` | `30 B` | Temp counter + 3 fixed symbols `-`, `°C`, `°F` (`gid, align, x, y` + `3×(off, w, h)`) |
 | `01 1E` | `10 B` | Interactive/region rect (`x, y, w, h, flag`) |
@@ -313,7 +313,7 @@ Header `16 B` (`<HHIHHHH`): `ver, reserved=0xFFFF, prev_off, prev_w=200, prev_h=
 ### Hardware Wrist-Test Findings (2026-12-29, `MOY-8H92-2.0.2`, MTU `517`)
 - **All 5 `builder.ts` modes flashed cleanly to slot 7** (`0x0002` digital, `0x0004` weekday, `0x0009` telemetry, `0x000A` analog, `0x001A` animated) with exact CRC matches and `RX 0x29 0x07` confirmation.
 - **`0x04` weekday order:** Verified as **`SUN..SAT`** (`0=SUN, 1=MON, 2=TUE, ..., 6=SAT`) on both `store_face_0.bin` and live P86 hardware. Fixed in `web/src/lib/builder.ts` (`1325f84`) and re-verified on watch (`08:44 Tuesday`).
-- **`0x1A` widget behavior:** Confirmed on official `tpl7_id1412.bin` (`ver=0x001a`, `prefix=00-02-00-00`, `unk=0`, `count=4`) — it is a **tap-to-cycle image switcher**, NOT an auto-playing animation. Tapping the sprite cycles through the 4 frames.
+- **`0x1A` widget behavior (`VERIFIED` for `tpl7_id1412.bin` on this P86, `MOY-8H92-2.0.2`):** Does not auto-animate; tapping cycles through the 4 images (`ver=0x001a`, `prefix=00-02-00-00`, `unk=0`, `count=4`). Do **not** generalize to all `0x1A` faces yet.
 
 ### Remaining Unknowns
 - Exact semantics of the `00-02-00-00` 4-byte prefix and `unk` byte on `ver=0x001A` tap-to-cycle widgets.

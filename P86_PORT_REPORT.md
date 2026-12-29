@@ -359,7 +359,7 @@ Compiled a synthetic `0x0002` face from scratch (no `gap`/`layoutPad`/`eofPad`) 
 - **Tested live on real P86 (updated 2026-12-29, `MOY-8H92-2.0.2`, MTU `517`):**
   - `0x6E` solid red (official Colmi Fit capture) & solid blue (`p86_live.py`) — Slot 1.
   - `0x74` `store_face_0.bin` (`0x0023`), `minimal_face_fixed.bin` (`0x0023`), `minimal_face_bg_test.bin` (`0x0023`), official `tpl7_id1412.bin` (`0x001A`).
-  - **All 5 `builder.ts` modes verified on hardware via `wrist-tests/`** (`0x0002`, `0x0004`, `0x0009`, `0x000A`, `0x001A`); `0x04` weekday order fixed to `SUN..SAT` in commit `1325f84` and re-verified (`08:44 Tuesday`); `0x1A` confirmed to be a **tap-to-cycle image switcher** (not auto-playing animation).
+  - **All 5 `builder.ts` modes verified on hardware via `wrist-tests/`** (`0x0002`, `0x0004`, `0x0009`, `0x000A`, `0x001A`); `0x04` weekday order fixed to `SUN..SAT` in commit `1325f84` and re-verified (`08:44 Tuesday`); on `tpl7_id1412.bin` (`0x001A`, this P86 / `MOY-8H92-2.0.2`), `VERIFIED` that it does not auto-animate and tapping cycles the 4 images (not generalized to other `0x1A` faces yet).
 - **NOT verified live on watch (`UNKNOWN`):**
   - `web/src/lib/ble.ts` Web Bluetooth live upload (no saved log confirming a live flash from `ble.ts`).
 
@@ -391,7 +391,7 @@ Compiled a synthetic `0x0002` face from scratch (no `gap`/`layoutPad`/`eofPad`) 
 | `weekday` | `0x0004` | `0x04` (7 weekday sprites, `SUN..SAT`) + `0x02` | **VERIFIED on watch** (`08:44 Tuesday` after `1325f84`) |
 | `telemetry` | `0x0009` | `0x04` + `0x02` + `0x07` (steps) + `0x09` (cal) + group 2. Icons baked into BG (`builder.ts:201`). | **VERIFIED on watch** (icons + counters clean; weekday fixed by `1325f84`) |
 | `analog` | `0x000A` | `elem_off=0x00`; `0x0A` hands (hour, min, optional sec) + `0x00` center pin. Dial baked into BG (`builder.ts:199`). | **VERIFIED on watch** (hands/pivot/colors approved) |
-| `animated` | `0x001A` | Prefix `00 02 00 00`; `0x04` + `0x1A` (up to 12 uploaded frames, else 4-frame orbit) + `0x02` | **VERIFIED on watch** — `0x1A` is **tap-to-cycle**, not auto-playing animation |
+| `animated` | `0x001A` | Prefix `00 02 00 00`; `0x04` + `0x1A` (up to 12 uploaded frames, else 4-frame orbit) + `0x02` | **Frame 0 verified on watch**; on official `tpl7_id1412.bin` on this P86, `VERIFIED` tap-to-cycle (not auto-animate). Other `0x1A` faces unverified. |
 
 ### Project Data Model (`StudioConfig`, [builder.ts](file:///mnt/c/Users/Administrator/Workspaces/colmi-p86-re/web/src/lib/builder.ts#L13-L63)) & Defaults (`App.svelte:265-309`)
 - **Persistence:** **None** (in-memory Svelte `$state` only; refreshing loses everything).
@@ -440,7 +440,7 @@ Compiled a synthetic `0x0002` face from scratch (no `gap`/`layoutPad`/`eofPad`) 
 
 ## 10. Open Questions & Risks
 
-1. **`0x001A` prefix (`00 02 00 00`) & `unk` byte semantics (`UNKNOWN`):** Verified on hardware that `0x1A` is a **tap-to-cycle image switcher** (confirmed on both custom `animated.bin` and official `tpl7_id1412.bin`), not an auto-playing animation. Relabel in Compose UI accordingly.
+1. **`0x001A` prefix (`00 02 00 00`) & `unk` byte semantics (`UNKNOWN`):** `VERIFIED` for official `tpl7_id1412.bin` on this P86 (`MOY-8H92-2.0.2`) that it does not auto-animate and tapping cycles the 4 images. Do not generalize to other `0x1A` faces until tested.
 2. **`0x04` weekday order (`VERIFIED`):** Watch expects **`SUN..SAT`** (`0=SUN..6=SAT`), fixed in `1325f84`. Kotlin port MUST match `SUN..SAT`.
 3. **`AFTER` activation payload (`0xB4 0x11 63 82 00 00`, `0xFA`) (`UNKNOWN`):** Hardcoded from `store_face_0.bin` capture; untested whether other firmware revisions or watch face IDs require different bytes.
 4. **Firmware lock & Android BLE quirks:** `flasher.ts` checks `0x2A28 == "MOY-8H92-2.0.2"`; `ble.ts` does not. On Android, `BluetoothGatt` needs explicit `TRANSPORT_LE`, `requestMtu(247)`, CCCD write confirmation for `FEE3`, and sequential write-without-response pacing (Android BLE stacks can silently drop WNR packets if flooded faster than `18 ms` or without `onCharacteristicWrite` gating).
