@@ -20,7 +20,7 @@ import {
 } from './builder.ts';
 import { compileFace, decompileFace } from './compiler.ts';
 import { generateFlasherScript } from './flasher.ts';
-import { simulateWatch } from './verifier.ts';
+import { simulateWatch, SUPPORTED_VERSIONS } from './verifier.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../../..');
 
@@ -277,4 +277,8 @@ test('weekday sprite arrays follow P86 0x04 SUN..SAT index order', () => {
   assert.deepEqual(DAYS_FULL, ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']);
   assert.equal(DAYS_SHORT[2], 'TUE');
   assert.equal(DAYS_FULL[2], 'Tuesday');
+});
+
+test('TS verifier supports 0x0012 battery watch faces', () => {
+  assert.ok(SUPPORTED_VERSIONS.has(0x0012));
 });

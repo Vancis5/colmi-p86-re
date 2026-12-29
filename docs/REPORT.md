@@ -303,7 +303,7 @@ Header `16 B` (`<HHIHHHH`): `ver, reserved=0xFFFF, prev_off, prev_w=200, prev_h=
 | `01 1B` | `5+N*8 B` | Weather icon states (`count, x, y` + `N×(off, w, h)`) |
 | `01 1C` | `30 B` | Temp counter + 3 fixed symbols `-`, `°C`, `°F` (`gid, align, x, y` + `3×(off, w, h)`) |
 | `01 1E` | `10 B` | Interactive/region rect (`x, y, w, h, flag`) |
-| `01 1F` | `20 B` | 2-state status/BT icon (`x, y` + `2×(off, w, h)`) |
+| `01 1F` | `20 B` | 2-state distance unit toggle (`km` / `mi`, `x, y` + `2×(off, w, h)`; verified on `t2_id33379.bin`: `44×43` at `(204, 377)`) |
 | `01 23` | `8 B` | Separator/unit sprite (`off, w, h`) |
 
 ### Gatekeeper Verification Status (`tools/verify_face.py`)

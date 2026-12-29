@@ -310,6 +310,10 @@
     stepsY: 376,
     calX: 258,
     calY: 376,
+    batteryStyle: 'pill',
+    batteryX: 0,
+    batteryY: 14,
+    handStyle: 'baton',
     dialStyle: 'typography',
     dialColor: '#27272a',
     dialOffsetX: 0,
@@ -513,6 +517,10 @@
       cfg.stepsY = 376;
       cfg.calX = 258;
       cfg.calY = 376;
+      cfg.batteryStyle = 'pill';
+      cfg.batteryX = 0;
+      cfg.batteryY = 14;
+      cfg.weekdayY = 42;
     } else if (mode === 'weekday') {
       cfg.fontSize = 120;
       cfg.digitW = 94;
@@ -528,6 +536,7 @@
       cfg.hourY = 92;
       cfg.minY = 226;
     } else if (mode === 'analog') {
+      cfg.handStyle = 'baton';
       cfg.dialOffsetX = 0;
       cfg.dialOffsetY = 0;
       cfg.dialFontSize = 112;
@@ -728,6 +737,11 @@
       cfg.stepsY,
       cfg.calX,
       cfg.calY,
+      cfg.batteryStyle,
+      cfg.batteryColor,
+      cfg.batteryX,
+      cfg.batteryY,
+      cfg.handStyle,
       cfg.dialStyle,
       cfg.dialColor,
       cfg.dialOffsetX,
@@ -1513,6 +1527,22 @@
                     </button>
                   {/each}
                 </div>
+                <div class="row">
+                  {#each ['baton', 'blade', 'needle'] as hs}
+                    <button
+                      type="button"
+                      class="btn"
+                      style="flex: 1"
+                      aria-pressed={(cfg.handStyle ?? 'baton') === hs}
+                      onclick={() => {
+                        cfg.handStyle = hs as StudioConfig['handStyle'];
+                        markEdited();
+                      }}
+                    >
+                      {hs[0].toUpperCase() + hs.slice(1)}
+                    </button>
+                  {/each}
+                </div>
                 <label class="toggle-row">
                   <span>Second hand</span>
                   <input
@@ -1887,6 +1917,53 @@
                       class="range-slider"
                     />
                   </label>
+                  <div class="section-group" style="grid-column: 1 / -1">
+                    <h2>Battery (0x12)</h2>
+                    <div class="row">
+                      {#each ['none', 'pill', 'bar'] as bs}
+                        <button
+                          type="button"
+                          class="btn"
+                          style="flex: 1"
+                          aria-pressed={(cfg.batteryStyle ?? 'pill') === bs}
+                          onclick={() => {
+                            cfg.batteryStyle = bs as StudioConfig['batteryStyle'];
+                            markEdited();
+                          }}
+                        >
+                          {bs[0].toUpperCase() + bs.slice(1)}
+                        </button>
+                      {/each}
+                    </div>
+                  </div>
+                  {#if (cfg.batteryStyle ?? 'pill') !== 'none'}
+                    <label class="slider-field">
+                      <span class="slider-label">Battery X</span>
+                      <span class="slider-val">{cfg.batteryX ?? 0}</span>
+                      <input
+                        type="range"
+                        min="-120"
+                        max="120"
+                        bind:value={cfg.batteryX}
+                        oninput={markEdited}
+                        style="--slider-progress: {pct(cfg.batteryX ?? 0, -120, 120)}"
+                        class="range-slider"
+                      />
+                    </label>
+                    <label class="slider-field">
+                      <span class="slider-label">Battery Y</span>
+                      <span class="slider-val">{cfg.batteryY ?? 14}</span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="420"
+                        bind:value={cfg.batteryY}
+                        oninput={markEdited}
+                        style="--slider-progress: {pct(cfg.batteryY ?? 14, 0, 420)}"
+                        class="range-slider"
+                      />
+                    </label>
+                  {/if}
                 {/if}
 
                 {#if cfg.mode === 'animated'}

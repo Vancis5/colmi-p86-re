@@ -17,7 +17,7 @@ import sys
 import zlib
 from pathlib import Path
 
-SUPPORTED_VERSIONS = frozenset({0x0002, 0x0004, 0x0007, 0x0009, 0x000A, 0x000D, 0x001A, 0x0023})
+SUPPORTED_VERSIONS = frozenset({0x0002, 0x0004, 0x0007, 0x0009, 0x000A, 0x000D, 0x0012, 0x001A, 0x0023})
 MAX_SLOT7_BYTES = 1_572_864  # exact watchFaceMaxSize (1.5 MB) reported by P86 over BLE
 CHUNK_SIZE = 10240
 

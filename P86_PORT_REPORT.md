@@ -180,7 +180,7 @@ All metadata fields are **little-endian**. Color payloads inside pixels are **bi
    | `0x1B` | `5+N*8` | `count:u8, x:u16, y:u16, ref[N]` (Weather icons) |
    | `0x1C` | 30 | `gid:u8, align:u8, x:u16, y:u16, ref[3]` (Temp + `-`, `°C`, `°F`) |
    | `0x1E` | 10 | `x:u16, y:u16, w:u16, h:u16, flag:u16` (Region rect) |
-   | `0x1F` | 20 | `x:u16, y:u16, ref[2]` (2-state status/BT icon) |
+   | `0x1F` | 20 | `x:u16, y:u16, ref[2]` (2-state distance unit toggle: `km` / `mi`) |
    | `0x23` | 8 | `ref` (Separator/unit sprite) |
    - Alignment enum on counters: `0=left, 1=right, 2=center` (`VERIFIED`, [REPORT.md](file:///mnt/c/Users/Administrator/Workspaces/colmi-p86-re/docs/REPORT.md#L285)).
    - Layout padding before `bg_off`: `(4 - (len % 4)) % 4` + `V23_TRAILER` on `0x0023`; otherwise `4 - (len % 4)` zero bytes ([compiler.ts](file:///mnt/c/Users/Administrator/Workspaces/colmi-p86-re/web/src/lib/compiler.ts#L403-L408)).
