@@ -29,6 +29,7 @@ export interface TwoToneConfig {
   minColor: string;
   digitW: number;
   digitH: number;
+  timeX?: number;
   hourY: number;
   minY: number;
   digitGap: number;
@@ -292,11 +293,11 @@ function drawAnalogDial(ctx: CanvasRenderingContext2D, cfg: StudioConfig, w: num
 }
 
 export function computeClockCoords(
-  cfg: Pick<TwoToneConfig, 'digitW' | 'digitGap' | 'hourY' | 'minY'>,
+  cfg: Pick<TwoToneConfig, 'digitW' | 'digitGap' | 'hourY' | 'minY' | 'timeX'>,
   cellW = cfg.digitW,
 ): [number, number, number, number, number, number, number, number] {
   const pairW = cellW * 2 + cfg.digitGap;
-  const x1 = Math.max(0, Math.min(SCREEN_W - pairW, Math.round((SCREEN_W - pairW) / 2)));
+  const x1 = Math.max(0, Math.min(SCREEN_W - pairW, Math.round((SCREEN_W - pairW) / 2) + (cfg.timeX ?? 0)));
   const x2 = x1 + cellW + cfg.digitGap;
   return [x1, cfg.hourY, x2, cfg.hourY, x1, cfg.minY, x2, cfg.minY];
 }

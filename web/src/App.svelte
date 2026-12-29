@@ -292,6 +292,7 @@
     minColor: '#f59e0b',
     digitW: 136,
     digitH: 144,
+    timeX: 0,
     hourY: 92,
     minY: 226,
     digitGap: 14,
@@ -434,30 +435,41 @@
     fontLoading = false;
   }
 
-  function selectMode(mode: FaceMode) {
-    activePreset = null;
-    inspectResult = null;
-    inspectError = null;
-    cfg.mode = mode;
+  function applyModeLayoutDefaults(mode: FaceMode) {
+    cfg.timeX = 0;
+    cfg.digitGap = 14;
     if (mode === 'animated') {
       cfg.fontSize = 96;
       cfg.digitW = 76;
       cfg.digitH = 104;
       cfg.weekdayY = 160;
+      cfg.weekdaySize = 24;
       cfg.hourY = 204;
       cfg.minY = 316;
+      cfg.animX = 0;
+      cfg.animY = 24;
+      cfg.animSize = 120;
     } else if (mode === 'telemetry') {
       cfg.fontSize = 112;
       cfg.digitW = 88;
       cfg.digitH = 120;
       cfg.weekdayY = 26;
+      cfg.weekdaySize = 24;
       cfg.hourY = 78;
       cfg.minY = 208;
+      cfg.statSize = 24;
+      cfg.statIconSize = 20;
+      cfg.statIconGap = 6;
+      cfg.stepsX = 110;
+      cfg.stepsY = 376;
+      cfg.calX = 258;
+      cfg.calY = 376;
     } else if (mode === 'weekday') {
       cfg.fontSize = 120;
       cfg.digitW = 94;
       cfg.digitH = 130;
       cfg.weekdayY = 30;
+      cfg.weekdaySize = 24;
       cfg.hourY = 86;
       cfg.minY = 248;
     } else if (mode === 'digital') {
@@ -467,6 +479,29 @@
       cfg.hourY = 92;
       cfg.minY = 226;
     }
+  }
+
+  function centerLayout() {
+    cfg.timeX = 0;
+    cfg.animX = 0;
+    if (cfg.mode === 'telemetry') {
+      cfg.stepsX = 110;
+      cfg.calX = 258;
+    }
+    markEdited();
+  }
+
+  function resetLayout() {
+    applyModeLayoutDefaults(cfg.mode);
+    markEdited();
+  }
+
+  function selectMode(mode: FaceMode) {
+    activePreset = null;
+    inspectResult = null;
+    inspectError = null;
+    cfg.mode = mode;
+    applyModeLayoutDefaults(mode);
     markDirty();
   }
 
@@ -512,6 +547,7 @@
       cfg.minColor,
       cfg.digitW,
       cfg.digitH,
+      cfg.timeX,
       cfg.hourY,
       cfg.minY,
       cfg.digitGap,
@@ -1292,6 +1328,20 @@
 
               <div class="grid-2">
                 <label class="slider-field">
+                  <span class="slider-label">Time X</span>
+                  <span class="slider-val">{cfg.timeX ?? 0}</span>
+                  <input
+                    type="range"
+                    min="-120"
+                    max="120"
+                    bind:value={cfg.timeX}
+                    oninput={markEdited}
+                    style="--slider-progress: {pct(cfg.timeX ?? 0, -120, 120)}"
+                    class="range-slider"
+                  />
+                </label>
+
+                <label class="slider-field">
                   <span class="slider-label">Font size</span>
                   <span class="slider-val">{cfg.fontSize} px</span>
                   <input
@@ -1474,6 +1524,10 @@
                   {/if}
                 </div>
               {/if}
+              <div class="row">
+                <button type="button" class="btn" style="flex: 1" onclick={centerLayout}>Center</button>
+                <button type="button" class="btn" style="flex: 1" onclick={resetLayout}>Reset layout</button>
+              </div>
             {/if}
           </div>
         </div>
