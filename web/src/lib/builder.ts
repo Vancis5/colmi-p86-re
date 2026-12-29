@@ -212,13 +212,21 @@ function drawAnalogDial(ctx: CanvasRenderingContext2D, cfg: StudioConfig, w: num
   ctx.strokeStyle = cfg.dialColor;
 
   if (cfg.dialStyle === 'typography') {
-    ctx.font = `700 112px ${cfg.fontFamily}`;
+    const dialFontSize = 112;
+    ctx.font = `700 ${dialFontSize}px ${cfg.fontFamily}`;
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('12', cx, 78);
-    ctx.fillText('6', cx, h - 76);
-    ctx.fillText('9', 64, cy + 4);
-    ctx.fillText('3', w - 64, cy + 4);
+    ctx.textBaseline = 'alphabetic';
+    const drawCentered = (text: string, x: number, y: number) => {
+      const m = ctx.measureText(text);
+      const asc = m.actualBoundingBoxAscent || dialFontSize * 0.72;
+      const desc = m.actualBoundingBoxDescent || 0;
+      const ox = ((m.actualBoundingBoxLeft || 0) - (m.actualBoundingBoxRight || 0)) / 2;
+      ctx.fillText(text, x + ox, y + (asc - desc) / 2);
+    };
+    drawCentered('12', cx, 78);
+    drawCentered('6', cx, h - 78);
+    drawCentered('9', 64, cy);
+    drawCentered('3', w - 64, cy);
   } else if (cfg.dialStyle === 'ticks') {
     for (let i = 0; i < 60; i++) {
       const ang = (i * Math.PI) / 30 - Math.PI / 2;
