@@ -1351,6 +1351,18 @@
                 </label>
               </div>
             {:else}
+              {#if cfg.mode === 'animated'}
+                <div class="row">
+                  <label class="btn" style="flex: 1">
+                    {cfg.animFrames.length ? `${cfg.animFrames.length} frames loaded` : 'Upload animation PNG frames'}
+                    <input type="file" accept="image/*" multiple onchange={onAnimFramesUpload} class="hidden" />
+                  </label>
+                  {#if cfg.animFrames.length}
+                    <button type="button" class="btn" onclick={() => { cfg.animFrames = []; markDirty(); }}>Clear</button>
+                  {/if}
+                </div>
+              {/if}
+
               {#if cfg.mode !== 'digital'}
                 <div class="toggle-row">
                   <span>Day format</span>
@@ -1572,17 +1584,6 @@
                 {/if}
               </div>
 
-              {#if cfg.mode === 'animated'}
-                <div class="row">
-                  <label class="btn" style="flex: 1">
-                    {cfg.animFrames.length ? `${cfg.animFrames.length} frames loaded` : 'Upload animation PNG frames'}
-                    <input type="file" accept="image/*" multiple onchange={onAnimFramesUpload} class="hidden" />
-                  </label>
-                  {#if cfg.animFrames.length}
-                    <button type="button" class="btn" onclick={() => { cfg.animFrames = []; markDirty(); }}>Clear</button>
-                  {/if}
-                </div>
-              {/if}
               <div class="row">
                 <button type="button" class="btn" style="flex: 1" onclick={centerLayout}>Center</button>
                 <button type="button" class="btn" style="flex: 1" onclick={resetLayout}>Reset layout</button>
