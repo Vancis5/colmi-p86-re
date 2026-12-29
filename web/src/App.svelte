@@ -1562,6 +1562,19 @@
 
                 {#if cfg.mode === 'telemetry'}
                   <label class="slider-field">
+                    <span class="slider-label">Steps X</span>
+                    <span class="slider-val">{cfg.stepsX}</span>
+                    <input
+                      type="range"
+                      min="36"
+                      max="332"
+                      bind:value={cfg.stepsX}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.stepsX, 36, 332)}"
+                      class="range-slider"
+                    />
+                  </label>
+                  <label class="slider-field">
                     <span class="slider-label">Steps Y</span>
                     <span class="slider-val">{cfg.stepsY}</span>
                     <input
@@ -1575,6 +1588,19 @@
                     />
                   </label>
                   <label class="slider-field">
+                    <span class="slider-label">Calories X</span>
+                    <span class="slider-val">{cfg.calX}</span>
+                    <input
+                      type="range"
+                      min="36"
+                      max="332"
+                      bind:value={cfg.calX}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.calX, 36, 332)}"
+                      class="range-slider"
+                    />
+                  </label>
+                  <label class="slider-field">
                     <span class="slider-label">Calories Y</span>
                     <span class="slider-val">{cfg.calY}</span>
                     <input
@@ -1584,6 +1610,45 @@
                       bind:value={cfg.calY}
                       oninput={markEdited}
                       style="--slider-progress: {pct(cfg.calY, 20, 410)}"
+                      class="range-slider"
+                    />
+                  </label>
+                  <label class="slider-field">
+                    <span class="slider-label">Stat size</span>
+                    <span class="slider-val">{cfg.statSize} px</span>
+                    <input
+                      type="range"
+                      min="14"
+                      max="40"
+                      bind:value={cfg.statSize}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.statSize, 14, 40)}"
+                      class="range-slider"
+                    />
+                  </label>
+                  <label class="slider-field">
+                    <span class="slider-label">Icon size</span>
+                    <span class="slider-val">{cfg.statIconSize} px</span>
+                    <input
+                      type="range"
+                      min="10"
+                      max="36"
+                      bind:value={cfg.statIconSize}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.statIconSize, 10, 36)}"
+                      class="range-slider"
+                    />
+                  </label>
+                  <label class="slider-field">
+                    <span class="slider-label">Icon gap</span>
+                    <span class="slider-val">{cfg.statIconGap} px</span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="24"
+                      bind:value={cfg.statIconGap}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.statIconGap, 0, 24)}"
                       class="range-slider"
                     />
                   </label>
