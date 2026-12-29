@@ -1,0 +1,19 @@
+{
+  "mode": "analog",
+  "builder": "web/src/lib/builder.ts#buildFace",
+  "builtAt": "2026-12-29T00:35:04.933Z",
+  "fontLoaded": true,
+  "fontFamily": "\"Unbounded\", sans-serif",
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+  "sha256": "bf6e5390e27d7a3d618b6a0745f7de16eacc8c5eeb09939cb4a89e9c4f0d9a66",
+  "report": {
+    "ver": 10,
+    "size": 40364,
+    "groups": 0,
+    "uniqueSprites": 5,
+    "chunks": 4,
+    "crc16": 57141
+  },
+  "binFile": "/mnt/c/Users/Administrator/Workspaces/colmi-p86-re/wrist-tests/out/analog.bin",
+  "previewFile": "/mnt/c/Users/Administrator/Workspaces/colmi-p86-re/wrist-tests/out/analog.preview.png"
+}

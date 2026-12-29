@@ -1,0 +1,19 @@
+{
+  "mode": "telemetry",
+  "builder": "web/src/lib/builder.ts#buildFace",
+  "builtAt": "2026-12-29T01:11:32.865Z",
+  "fontLoaded": true,
+  "fontFamily": "\"Unbounded\", sans-serif",
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+  "sha256": "d5db2d27a7a135749cf01b9fdd5a01014b93a75b90112e39ff2f173c6aab5005",
+  "report": {
+    "ver": 9,
+    "size": 132216,
+    "groups": 3,
+    "uniqueSprites": 38,
+    "chunks": 13,
+    "crc16": 31303
+  },
+  "binFile": "/mnt/c/Users/Administrator/Workspaces/colmi-p86-re/wrist-tests/out/telemetry.bin",
+  "previewFile": "/mnt/c/Users/Administrator/Workspaces/colmi-p86-re/wrist-tests/out/telemetry.preview.png"
+}

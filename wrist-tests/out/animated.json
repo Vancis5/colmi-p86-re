@@ -1,0 +1,19 @@
+{
+  "mode": "animated",
+  "builder": "web/src/lib/builder.ts#buildFace",
+  "builtAt": "2026-12-29T00:51:57.711Z",
+  "fontLoaded": true,
+  "fontFamily": "\"Unbounded\", sans-serif",
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+  "sha256": "0987fa4a9c95ad819957afdecc5257307931b945731ff9ea93b7beff68e3d603",
+  "report": {
+    "ver": 26,
+    "size": 130120,
+    "groups": 2,
+    "uniqueSprites": 32,
+    "chunks": 13,
+    "crc16": 63795
+  },
+  "binFile": "/mnt/c/Users/Administrator/Workspaces/colmi-p86-re/wrist-tests/out/animated.bin",
+  "previewFile": "/mnt/c/Users/Administrator/Workspaces/colmi-p86-re/wrist-tests/out/animated.preview.png"
+}

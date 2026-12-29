@@ -665,8 +665,8 @@ var SCREEN_H = 448;
 var PREV_W = 200;
 var PREV_H = 243;
 var DIGIT_PAD = 4;
-var DAYS_SHORT = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
-var DAYS_FULL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+var DAYS_SHORT = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+var DAYS_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 function makeCanvas(w, h) {
   const c = document.createElement("canvas");
   c.width = w;
@@ -948,16 +948,105 @@ function renderWeekdaySprites(cfg) {
   });
   return { x, y, sprites };
 }
-function renderHandSprite(len, thick, color) {
-  const w = thick + 4;
-  const h = len + 16;
-  const [c, ctx] = makeCanvas(w, h);
-  ctx.clearRect(0, 0, w, h);
+var HAND_TAIL = 16;
+function drawHandShape(ctx, len, thick, color, style = "baton") {
   ctx.fillStyle = color;
   ctx.beginPath();
-  ctx.roundRect(2, 0, thick, h, thick / 2);
+  if (style === "blade") {
+    const hw = thick / 2;
+    const shoulderY = -Math.max(12, len * 0.22);
+    ctx.moveTo(0, -len);
+    ctx.lineTo(hw, shoulderY);
+    ctx.lineTo(hw * 0.55, HAND_TAIL * 0.35);
+    ctx.lineTo(0, HAND_TAIL);
+    ctx.lineTo(-hw * 0.55, HAND_TAIL * 0.35);
+    ctx.lineTo(-hw, shoulderY);
+    ctx.closePath();
+  } else if (style === "needle") {
+    const tipHalf = Math.max(0.75, thick * 0.14);
+    const baseHalf = Math.max(1.5, thick * 0.5);
+    const tailHalf = Math.max(1, thick * 0.32);
+    ctx.moveTo(-tipHalf, -len);
+    ctx.lineTo(tipHalf, -len);
+    ctx.lineTo(baseHalf, 0);
+    ctx.lineTo(tailHalf, HAND_TAIL);
+    ctx.lineTo(-tailHalf, HAND_TAIL);
+    ctx.lineTo(-baseHalf, 0);
+    ctx.closePath();
+  } else {
+    ctx.roundRect(-thick / 2, -len, thick, len + HAND_TAIL, thick / 2);
+  }
   ctx.fill();
+}
+function renderHandSprite(len, thick, color, style = "baton") {
+  const w = Math.max(6, Math.ceil(thick) + 4);
+  const h = len + HAND_TAIL;
+  const [c, ctx] = makeCanvas(w, h);
+  ctx.clearRect(0, 0, w, h);
+  ctx.save();
+  ctx.translate(w / 2, len);
+  drawHandShape(ctx, len, thick, color, style);
+  ctx.restore();
   return imageDataToRaw(ctx.getImageData(0, 0, w, h));
+}
+function resolveBatteryBox(_cfg) {
+  return null;
+}
+function drawBatteryFrame(ctx, x, y, w, h, style, color, level) {
+  const frac = Math.max(0, Math.min(1, level / 10));
+  ctx.save();
+  ctx.translate(x, y);
+  if (style === "bar") {
+    const r = h / 2;
+    ctx.globalAlpha = 0.25;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(0, 0, w, h, r);
+    ctx.fill();
+    if (frac > 0) {
+      ctx.globalAlpha = 1;
+      const fw = Math.max(h, Math.round(w * frac));
+      ctx.beginPath();
+      ctx.roundRect(0, 0, fw, h, r);
+      ctx.fill();
+    }
+  } else {
+    const stroke = Math.max(1.5, Math.min(2.5, h * 0.1));
+    const nubW = Math.max(2.5, Math.min(5, w * 0.08));
+    const nubGap = 1.5;
+    const bodyW = w - nubW - nubGap;
+    const r = Math.min(4.5, h * 0.22);
+    const pad = stroke + 2;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = stroke;
+    ctx.beginPath();
+    ctx.roundRect(stroke / 2, stroke / 2, bodyW - stroke, h - stroke, r);
+    ctx.stroke();
+    const nubH = h * 0.42;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(bodyW + nubGap, (h - nubH) / 2, nubW, nubH, Math.min(2, nubW / 2));
+    ctx.fill();
+    const innerMaxW = Math.max(0, bodyW - pad * 2);
+    const innerH = Math.max(2, h - pad * 2);
+    if (frac > 0 && innerMaxW > 0) {
+      const fw = Math.max(2, Math.round(innerMaxW * frac));
+      ctx.beginPath();
+      ctx.roundRect(pad, pad, fw, innerH, Math.max(1, r - 2));
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+function renderBatterySprites(w, h, style, color) {
+  const frames = [];
+  for (let level = 0; level <= 10; level++) {
+    const [c, ctx] = makeCanvas(w, h);
+    ctx.clearRect(0, 0, w, h);
+    drawBatteryFrame(ctx, 0, 0, w, h, style, color, level);
+    frames.push(imageDataToRaw(ctx.getImageData(0, 0, w, h)));
+  }
+  return frames;
 }
 function renderCenterPin(color, radius = 7) {
   const r = Math.max(2, Math.min(24, radius));
@@ -1009,14 +1098,12 @@ function renderMockFrame(canvas, cfg, timeStr = "1234", layout, animFrameIdx = 0
     const mm = parseInt(timeStr.slice(2), 10);
     const cx = SCREEN_W / 2;
     const cy = SCREEN_H / 2;
+    const style = sc.handStyle ?? "baton";
     const drawHand = (deg, len, thick, color) => {
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(deg * Math.PI / 180);
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.roundRect(-thick / 2, -len, thick, len + 16, thick / 2);
-      ctx.fill();
+      drawHandShape(ctx, len, thick, color, style);
       ctx.restore();
     };
     drawHand(hh * 30 + mm * 0.5, sc.hourHandLen ?? 108, sc.hourHandWidth ?? 12, sc.hourHandColor);
@@ -1048,7 +1135,7 @@ function renderMockFrame(canvas, cfg, timeStr = "1234", layout, animFrameIdx = 0
     const w = Math.min(SCREEN_W, sc.weekdayFull ? Math.max(180, Math.round(sc.weekdaySize * 7.5)) : Math.max(96, Math.round(sc.weekdaySize * 4)));
     const h = Math.max(24, Math.round(sc.weekdaySize * 1.35));
     const wx = Math.max(0, Math.min(SCREEN_W - w, Math.round((SCREEN_W - w) / 2) + (sc.weekdayX ?? 0)));
-    ctx.fillText(sc.weekdayFull ? "Wednesday" : "WED", wx + w / 2, sc.weekdayY + h / 2);
+    ctx.fillText(sc.weekdayFull ? DAYS_FULL[3] : DAYS_SHORT[3], wx + w / 2, sc.weekdayY + h / 2);
   }
   const resolved = layout ?? computeDigitLayout(cfg);
   const xy = computeClockCoords(cfg, resolved.cellW);
@@ -1059,6 +1146,10 @@ function renderMockFrame(canvas, cfg, timeStr = "1234", layout, animFrameIdx = 0
   }
   if (mode === "telemetry") {
     const sc = cfg;
+    const bat = resolveBatteryBox(sc);
+    if (bat) {
+      drawBatteryFrame(ctx, bat.x, bat.y, bat.w, bat.h, bat.style, sc.batteryColor || sc.statColor, 7);
+    }
     ctx.fillStyle = sc.statColor;
     ctx.font = `600 ${sc.statSize}px ${sc.fontFamily}`;
     ctx.textAlign = "center";
@@ -1092,8 +1183,9 @@ async function buildFace(cfg) {
     const mW = cfg.minHandWidth ?? 8;
     const sLen = cfg.secHandLen ?? 166;
     const sW = cfg.secHandWidth ?? 4;
-    const hSp = renderHandSprite(hLen, hW, cfg.hourHandColor);
-    const mSp = renderHandSprite(mLen, mW, cfg.minHandColor);
+    const hStyle = cfg.handStyle ?? "baton";
+    const hSp = renderHandSprite(hLen, hW, cfg.hourHandColor, hStyle);
+    const mSp = renderHandSprite(mLen, mW, cfg.minHandColor, hStyle);
     const hId = sprites.length;
     sprites.push(hSp);
     const mId = sprites.length;
@@ -1101,7 +1193,7 @@ async function buildFace(cfg) {
     widgets.push({ type: 10, handId: 0, x: Math.round(cx - hSp.w / 2), y: cy - hLen, sprite: hId, pivot: [cx, cy] });
     widgets.push({ type: 10, handId: 1, x: Math.round(cx - mSp.w / 2), y: cy - mLen, sprite: mId, pivot: [cx, cy] });
     if (cfg.showSecHand) {
-      const sSp = renderHandSprite(sLen, sW, cfg.secHandColor);
+      const sSp = renderHandSprite(sLen, sW, cfg.secHandColor, hStyle);
       const sId = sprites.length;
       sprites.push(sSp);
       widgets.push({ type: 10, handId: 2, x: Math.round(cx - sSp.w / 2), y: cy - sLen, sprite: sId, pivot: [cx, cy] });
@@ -1168,6 +1260,17 @@ async function buildFace(cfg) {
       groups.push({ gid: 2, digits: g2 });
       widgets.push({ type: 7, gid: 2, align: 2, x: cfg.stepsX, y: cfg.stepsY });
       widgets.push({ type: 9, gid: 2, align: 2, x: cfg.calX, y: cfg.calY });
+      const bat = resolveBatteryBox(cfg);
+      if (bat) {
+        ver = 18;
+        const batSprites = renderBatterySprites(bat.w, bat.h, bat.style, cfg.batteryColor || cfg.statColor);
+        const batIds = batSprites.map((sp) => {
+          const id = sprites.length;
+          sprites.push(sp);
+          return id;
+        });
+        widgets.push({ type: 18, unk: 6, x: bat.x, y: bat.y, sprites: batIds });
+      }
     }
   }
   const spec = {

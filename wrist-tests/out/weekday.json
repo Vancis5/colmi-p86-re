@@ -1,18 +1,18 @@
 {
   "mode": "weekday",
   "builder": "web/src/lib/builder.ts#buildFace",
-  "builtAt": "2026-12-29T00:29:14.160Z",
+  "builtAt": "2026-12-29T00:43:35.821Z",
   "fontLoaded": true,
   "fontFamily": "\"Unbounded\", sans-serif",
   "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
-  "sha256": "02d82315e051eaf27baa23fdf6dad539758014d60403cc1cd9c6655d50d3e2c8",
+  "sha256": "65d69d29539119602aec32e246c48ef540b5379fa062777299fc67c77c7e3c8d",
   "report": {
     "ver": 4,
     "size": 128444,
     "groups": 2,
     "uniqueSprites": 28,
     "chunks": 13,
-    "crc16": 27591
+    "crc16": 33275
   },
   "binFile": "/mnt/c/Users/Administrator/Workspaces/colmi-p86-re/wrist-tests/out/weekday.bin",
   "previewFile": "/mnt/c/Users/Administrator/Workspaces/colmi-p86-re/wrist-tests/out/weekday.preview.png"
