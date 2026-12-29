@@ -313,7 +313,16 @@ Header `16 B` (`<HHIHHHH`): `ver, reserved=0xFFFF, prev_off, prev_w=200, prev_h=
 ### Hardware Wrist-Test Findings (2026-12-29, `MOY-8H92-2.0.2`, MTU `517`)
 - **All 5 `builder.ts` modes flashed cleanly to slot 7** (`0x0002` digital, `0x0004` weekday, `0x0009` telemetry, `0x000A` analog, `0x001A` animated) with exact CRC matches and `RX 0x29 0x07` confirmation.
 - **`0x04` weekday order:** Verified as **`SUN..SAT`** (`0=SUN, 1=MON, 2=TUE, ..., 6=SAT`) on both `store_face_0.bin` and live P86 hardware. Fixed in `web/src/lib/builder.ts` (`1325f84`) and re-verified on watch (`08:44 Tuesday`).
-- **`0x1A` widget behavior (`VERIFIED` for `tpl7_id1412.bin` on this P86, `MOY-8H92-2.0.2`):** Does not auto-animate; tapping cycles through the 4 images (`ver=0x001a`, `prefix=00-02-00-00`, `unk=0`, `count=4`). Do **not** generalize to all `0x1A` faces yet.
+- **`0x1A` widget behavior (`VERIFIED` for `tpl7_id1412.bin` on this P86, `MOY-8H92-2.0.2`):** Does not auto-animate; tapping cycles through the 4 images (`ver=0x001a`, `prefix=00-02-00-00`, `unk=0`, `count=4`). Do **not** generalize to all `0x1A` faces yet. Renamed to **Tap Cycle** in `web/` (`6c4814c`).
+- **`0x12` battery header rule:** **0/89** local unique `.bin` samples use `ver=0x0012`; **24/24** faces containing widget `0x12` use `ver=0x0023`. `0x0012` removed from verifier allowlists and battery forced off in `b0891ec` until `0x0023` container emit is implemented and verified.
+
+#### Slot 7 Verification Runs (2026-12-29, commit `b0891ec`, no `0x0012`, no battery, never `0xAE00`)
+| Mode | `ver` | Size | CRC-16 | SHA-256 | Result |
+|---|---|---|---|---|---|
+| `telemetry` | `0x0009` | `132,216 B` | `0x7A47` | `d5db2d27a7a135749cf01b9fdd5a01014b93a75b90112e39ff2f173c6aab5005` | **PASS** (slot 7 active, visual verified) |
+| `analog` (`baton`) | `0x000A` | `40,364 B` | `0xDF35` | `bf6e5390e27d7a3d618b6a0745f7de16eacc8c5eeb09939cb4a89e9c4f0d9a66` | **PASS** (slot 7 active, visual verified) |
+| `analog` (`blade`) | `0x000A` | `40,908 B` | `0x7FB8` | `7b30a84bf5c621ba1155a4e0194147a74ccf2ac19a5737532af6261a3db0d0d1` | **PASS** (slot 7 active, visual verified) |
+| `analog` (`needle`) | `0x000A` | `41,892 B` | `0x102B` | `1fa1e12e6a7419b2cc48a64286f3467760c996eb973fb1c076b180a26a7df271` | **PASS** (slot 7 active, visual verified) |
 
 ### Remaining Unknowns
 - Exact semantics of the `00-02-00-00` 4-byte prefix and `unk` byte on `ver=0x001A` tap-to-cycle widgets.

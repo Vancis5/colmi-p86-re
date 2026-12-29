@@ -389,9 +389,17 @@ Compiled a synthetic `0x0002` face from scratch (no `gap`/`layoutPad`/`eofPad`) 
 |---|---|---|---|
 | `digital` | `0x0002` | `0x02` (4-digit clock, groups 0 & 1) | **VERIFIED on watch** (`08/28`, approved) |
 | `weekday` | `0x0004` | `0x04` (7 weekday sprites, `SUN..SAT`) + `0x02` | **VERIFIED on watch** (`08:44 Tuesday` after `1325f84`) |
-| `telemetry` | `0x0009` | `0x04` + `0x02` + `0x07` (steps) + `0x09` (cal) + group 2. Icons baked into BG (`builder.ts:201`). | **VERIFIED on watch** (icons + counters clean; weekday fixed by `1325f84`) |
-| `analog` | `0x000A` | `elem_off=0x00`; `0x0A` hands (hour, min, optional sec) + `0x00` center pin. Dial baked into BG (`builder.ts:199`). | **VERIFIED on watch** (hands/pivot/colors approved) |
-| `animated` | `0x001A` | Prefix `00 02 00 00`; `0x04` + `0x1A` (up to 12 uploaded frames, else 4-frame orbit) + `0x02` | **Frame 0 verified on watch**; on official `tpl7_id1412.bin` on this P86, `VERIFIED` tap-to-cycle (not auto-animate). Other `0x1A` faces unverified. |
+| `telemetry` | `0x0009` | `0x04` + `0x02` + `0x07` (steps) + `0x09` (cal) + group 2. Icons baked into BG (`builder.ts:201`). Battery (`0x12`) forced off (`b0891ec`). | **VERIFIED on watch** (slot 7 `b0891ec`, `132,216 B`, CRC `0x7A47`, `d5db2d27...`) |
+| `analog` | `0x000A` | `elem_off=0x00`; `0x0A` hands (`baton` / `blade` / `needle`) + `0x00` center pin. Dial baked into BG (`builder.ts:199`). | **VERIFIED on watch** (all 3 hand styles passed slot 7 `b0891ec`) |
+| `animated` | `0x001A` | Prefix `00 02 00 00`; `0x04` + `0x1A` (up to 12 uploaded frames, else 4-frame orbit) + `0x02` | **Frame 0 verified on watch**; renamed **Tap Cycle** (`6c4814c`). On official `tpl7_id1412.bin` on this P86, `VERIFIED` tap-to-cycle (not auto-animate). Other `0x1A` faces unverified. |
+
+#### Slot 7 Wrist-Test Runs (2026-12-29, commit `b0891ec`, `MOY-8H92-2.0.2`, no `0x0012`, no battery, never `0xAE00`)
+| Mode | `ver` | Size | CRC-16 | SHA-256 | Result |
+|---|---|---|---|---|---|
+| `telemetry` | `0x0009` | `132,216 B` | `0x7A47` | `d5db2d27a7a135749cf01b9fdd5a01014b93a75b90112e39ff2f173c6aab5005` | **PASS** (slot 7 active, visual verified) |
+| `analog` (`baton`) | `0x000A` | `40,364 B` | `0xDF35` | `bf6e5390e27d7a3d618b6a0745f7de16eacc8c5eeb09939cb4a89e9c4f0d9a66` | **PASS** (slot 7 active, visual verified) |
+| `analog` (`blade`) | `0x000A` | `40,908 B` | `0x7FB8` | `7b30a84bf5c621ba1155a4e0194147a74ccf2ac19a5737532af6261a3db0d0d1` | **PASS** (slot 7 active, visual verified) |
+| `analog` (`needle`) | `0x000A` | `41,892 B` | `0x102B` | `1fa1e12e6a7419b2cc48a64286f3467760c996eb973fb1c076b180a26a7df271` | **PASS** (slot 7 active, visual verified) |
 
 ### Project Data Model (`StudioConfig`, [builder.ts](file:///mnt/c/Users/Administrator/Workspaces/colmi-p86-re/web/src/lib/builder.ts#L13-L63)) & Defaults (`App.svelte:265-309`)
 - **Persistence:** **None** (in-memory Svelte `$state` only; refreshing loses everything).
