@@ -299,6 +299,7 @@
     digitGap: 14,
     weekdayColor: '#a1a1aa',
     weekdaySize: 24,
+    weekdayX: 0,
     weekdayY: 24,
     weekdayFull: true,
     statColor: '#4ade80',
@@ -447,6 +448,7 @@
 
   function applyModeLayoutDefaults(mode: FaceMode) {
     cfg.timeX = 0;
+    cfg.weekdayX = 0;
     cfg.digitGap = 14;
     if (mode === 'animated') {
       cfg.fontSize = 96;
@@ -493,6 +495,7 @@
 
   function centerLayout() {
     cfg.timeX = 0;
+    cfg.weekdayX = 0;
     cfg.animX = 0;
     if (cfg.mode === 'telemetry') {
       cfg.stepsX = 110;
@@ -563,6 +566,7 @@
       cfg.digitGap,
       cfg.weekdayColor,
       cfg.weekdaySize,
+      cfg.weekdayX,
       cfg.weekdayY,
       cfg.weekdayFull,
       cfg.statColor,
@@ -1515,6 +1519,32 @@
                 </label>
 
                 {#if cfg.mode !== 'digital'}
+                  <label class="slider-field">
+                    <span class="slider-label">Weekday size</span>
+                    <span class="slider-val">{cfg.weekdaySize} px</span>
+                    <input
+                      type="range"
+                      min="14"
+                      max="44"
+                      bind:value={cfg.weekdaySize}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.weekdaySize, 14, 44)}"
+                      class="range-slider"
+                    />
+                  </label>
+                  <label class="slider-field">
+                    <span class="slider-label">Weekday X</span>
+                    <span class="slider-val">{cfg.weekdayX ?? 0}</span>
+                    <input
+                      type="range"
+                      min="-130"
+                      max="130"
+                      bind:value={cfg.weekdayX}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.weekdayX ?? 0, -130, 130)}"
+                      class="range-slider"
+                    />
+                  </label>
                   <label class="slider-field">
                     <span class="slider-label">Weekday Y</span>
                     <span class="slider-val">{cfg.weekdayY}</span>

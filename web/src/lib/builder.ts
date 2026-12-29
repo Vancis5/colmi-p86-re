@@ -39,6 +39,7 @@ export interface StudioConfig extends TwoToneConfig {
   mode: FaceMode;
   weekdayColor: string;
   weekdaySize: number;
+  weekdayX?: number;
   weekdayY: number;
   weekdayFull: boolean;
   statColor: string;
@@ -392,9 +393,9 @@ function renderSimpleDigitSprite(digit: number, color: string, w: number, h: num
 
 function renderWeekdaySprites(cfg: StudioConfig): { x: number; y: number; sprites: RawSprite[] } {
   const labels = cfg.weekdayFull ? DAYS_FULL : DAYS_SHORT;
-  const w = cfg.weekdayFull ? 180 : 96;
+  const w = Math.min(SCREEN_W, cfg.weekdayFull ? Math.max(180, Math.round(cfg.weekdaySize * 7.5)) : Math.max(96, Math.round(cfg.weekdaySize * 4)));
   const h = Math.max(24, Math.round(cfg.weekdaySize * 1.35));
-  const x = Math.round((SCREEN_W - w) / 2);
+  const x = Math.max(0, Math.min(SCREEN_W - w, Math.round((SCREEN_W - w) / 2) + (cfg.weekdayX ?? 0)));
   const y = Math.min(SCREEN_H - h, Math.max(0, cfg.weekdayY));
   const sprites = labels.map((text) => {
     const [c, ctx] = makeCanvas(w, h);
@@ -526,8 +527,10 @@ export function renderMockFrame(
     ctx.font = `600 ${sc.weekdaySize}px ${sc.fontFamily}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    const w = Math.min(SCREEN_W, sc.weekdayFull ? Math.max(180, Math.round(sc.weekdaySize * 7.5)) : Math.max(96, Math.round(sc.weekdaySize * 4)));
     const h = Math.max(24, Math.round(sc.weekdaySize * 1.35));
-    ctx.fillText(sc.weekdayFull ? 'Wednesday' : 'WED', SCREEN_W / 2, sc.weekdayY + h / 2);
+    const wx = Math.max(0, Math.min(SCREEN_W - w, Math.round((SCREEN_W - w) / 2) + (sc.weekdayX ?? 0)));
+    ctx.fillText(sc.weekdayFull ? 'Wednesday' : 'WED', wx + w / 2, sc.weekdayY + h / 2);
   }
 
   const resolved = layout ?? computeDigitLayout(cfg);
