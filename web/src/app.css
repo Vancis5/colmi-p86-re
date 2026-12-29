@@ -669,6 +669,24 @@ details[open] .chev {
   font-weight: 600;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+  cursor: text;
+  border-bottom: 1px dashed transparent;
+}
+
+.slider-val:hover {
+  border-bottom-color: var(--muted, #8b949e);
+}
+
+.slider-val-input {
+  width: 56px;
+  padding: 0 4px;
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2, rgba(255, 255, 255, 0.08));
+  border: 1px solid var(--accent, #f59e0b);
+  border-radius: 4px;
+  text-align: right;
+  outline: none;
 }
 
 .range-slider {

@@ -612,6 +612,49 @@
     range.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
+  function onPanelClick(e: MouseEvent) {
+    const valEl = (e.target as HTMLElement | null)?.closest('.slider-val') as HTMLElement | null;
+    if (!valEl || valEl.querySelector('input')) return;
+    const field = valEl.closest('.slider-field');
+    const range = field?.querySelector('input[type="range"]') as HTMLInputElement | null;
+    if (!range) return;
+    e.preventDefault();
+    const min = Number(range.min);
+    const max = Number(range.max);
+    const step = range.step || '1';
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.className = 'slider-val-input';
+    input.min = range.min;
+    input.max = range.max;
+    input.step = step;
+    input.value = range.value;
+    const prev = valEl.textContent ?? '';
+    valEl.textContent = '';
+    valEl.appendChild(input);
+    input.focus();
+    input.select();
+
+    let done = false;
+    const finish = (commit: boolean) => {
+      if (done) return;
+      done = true;
+      const raw = Number(input.value);
+      input.remove();
+      valEl.textContent = prev;
+      if (commit && Number.isFinite(raw)) {
+        const clamped = Math.max(min, Math.min(max, raw));
+        range.value = String(clamped);
+        range.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    };
+    input.addEventListener('blur', () => finish(true), { once: true });
+    input.addEventListener('keydown', (ke) => {
+      if (ke.key === 'Enter') { ke.preventDefault(); finish(true); }
+      else if (ke.key === 'Escape') { ke.preventDefault(); finish(false); }
+    });
+  }
+
   function resetLayout() {
     applyModeLayoutDefaults(cfg.mode);
     markEdited();
@@ -1204,7 +1247,8 @@
     </div>
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="ov panel-scroll" {@attach overlayScroll} ondblclick={onPanelDblClick}>
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <div class="ov panel-scroll" {@attach overlayScroll} ondblclick={onPanelDblClick} onclick={onPanelClick}>
       <div class="sc body">
         <!-- Style tab -->
         <div
