@@ -1354,18 +1354,34 @@
               {#if cfg.mode !== 'digital'}
                 <div class="toggle-row">
                   <span>Day format</span>
-                  <button
-                    type="button"
-                    class="btn"
-                    style="min-height: 36px; padding: 0 14px"
-                    aria-pressed={cfg.weekdayFull}
-                    onclick={() => {
-                      cfg.weekdayFull = !cfg.weekdayFull;
-                      markEdited();
-                    }}
-                  >
-                    {cfg.weekdayFull ? 'Full' : 'Short'}
-                  </button>
+                  <div class="mode-seg" role="group" aria-label="Day format" style="width: auto">
+                    <button
+                      type="button"
+                      class="mode-seg-btn"
+                      aria-pressed={cfg.weekdayFull}
+                      onclick={() => {
+                        if (!cfg.weekdayFull) {
+                          cfg.weekdayFull = true;
+                          markEdited();
+                        }
+                      }}
+                    >
+                      Full
+                    </button>
+                    <button
+                      type="button"
+                      class="mode-seg-btn"
+                      aria-pressed={!cfg.weekdayFull}
+                      onclick={() => {
+                        if (cfg.weekdayFull) {
+                          cfg.weekdayFull = false;
+                          markEdited();
+                        }
+                      }}
+                    >
+                      Short
+                    </button>
+                  </div>
                 </div>
               {/if}
 
