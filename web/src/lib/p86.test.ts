@@ -23,6 +23,7 @@ import {
 import { compileFace, decompileFace } from './compiler.ts';
 import { generateFlasherScript } from './flasher.ts';
 import { simulateWatch, SUPPORTED_VERSIONS } from './verifier.ts';
+import { parseProject, PROJECT_VERSION, serializeProject } from './project.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../../..');
 
@@ -390,4 +391,92 @@ test('0x0012 is rejected by verifier allowlist and telemetry stays 0x0009 even w
     if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
     else (globalThis as { document?: unknown }).document = prevDoc;
   }
+});
+
+test('project JSON serializeProject/parseProject round-trips assets and rejects bad inputs', () => {
+  const sampleCfg: StudioConfig = {
+    mode: 'analog',
+    bgColor: '#111111',
+    bgImage: null,
+    fontFamily: '"CustomP86Font", sans-serif',
+    fontWeight: 600,
+    fontSize: 120,
+    hourColor: '#f4f4f5',
+    minColor: '#f59e0b',
+    digitW: 100,
+    digitH: 130,
+    hourY: 80,
+    minY: 220,
+    digitGap: 12,
+    weekdayColor: '#a1a1aa',
+    weekdaySize: 24,
+    weekdayY: 26,
+    weekdayFull: true,
+    statColor: '#4ade80',
+    statSize: 24,
+    statIconSize: 20,
+    statIconGap: 6,
+    stepsX: 110,
+    stepsY: 376,
+    calX: 258,
+    calY: 376,
+    batteryStyle: 'pill', // must be forced to 'none'
+    handStyle: 'blade',
+    dialStyle: 'ticks',
+    dialColor: '#3f3f46',
+    hourHandColor: '#ffffff',
+    minHandColor: '#e4e4e7',
+    secHandColor: '#f59e0b',
+    centerDotColor: '#f59e0b',
+    hourHandLen: 104,
+    hourHandWidth: 14,
+    showSecHand: true,
+    animFrames: [],
+    animAccent: '#f59e0b',
+    animX: 0,
+    animY: 24,
+    animSize: 120,
+  };
+  const pngUrl = 'data:image/png;base64,iVBORw0KGgo=';
+  const fontUrl = 'data:font/ttf;base64,AAEAAA==';
+
+  const saved = serializeProject(sampleCfg, {
+    selectedFont: '',
+    bgImageDataUrl: pngUrl,
+    animFrameDataUrls: [pngUrl],
+    customFont: { label: 'Montserrat-SemiBold', mime: 'font/ttf', dataUrl: fontUrl },
+  });
+  assert.equal(saved.version, PROJECT_VERSION);
+  assert.equal(saved.config.batteryStyle, 'none');
+
+  const json = JSON.stringify(saved);
+  const loaded = parseProject(json);
+  assert.equal(loaded.version, PROJECT_VERSION);
+  assert.equal(loaded.config.mode, 'analog');
+  assert.equal(loaded.config.handStyle, 'blade');
+  assert.equal(loaded.config.hourHandLen, 104);
+  assert.equal(loaded.config.batteryStyle, 'none');
+  assert.equal(loaded.assets.bgImage, pngUrl);
+  assert.deepEqual(loaded.assets.animFrames, [pngUrl]);
+  assert.deepEqual(loaded.assets.customFont, {
+    label: 'Montserrat-SemiBold',
+    mime: 'font/ttf',
+    dataUrl: fontUrl,
+  });
+
+  // Reject bad inputs
+  assert.throws(() => parseProject('{not json'), /not valid JSON/);
+  assert.throws(() => parseProject(JSON.stringify({ ...saved, version: 99 })), /Unsupported project version/);
+  assert.throws(
+    () => parseProject(JSON.stringify({ ...saved, config: { ...saved.config, mode: 'bogus' } })),
+    /Invalid mode/,
+  );
+  assert.throws(
+    () => parseProject(JSON.stringify({ ...saved, assets: { ...saved.assets, animFrames: Array(13).fill(pngUrl) } })),
+    /Too many animFrames/,
+  );
+  assert.throws(
+    () => parseProject(JSON.stringify({ ...saved, assets: { ...saved.assets, bgImage: 'https://evil.example/x.png' } })),
+    /Invalid assets\.bgImage/,
+  );
 });

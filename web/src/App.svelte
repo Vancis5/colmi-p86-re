@@ -14,6 +14,7 @@
   import { flashFaceBle } from './lib/ble.ts';
   import { generateFlasherScript } from './lib/flasher.ts';
   import { simulateWatch, type VerifyReport } from './lib/verifier.ts';
+  import { parseProject, serializeProject, type CustomFontAsset } from './lib/project.ts';
   import { sha256Hex } from './lib/rle.ts';
 
   type GoogleFont = { name: string; weight: number; group: string };
@@ -353,6 +354,9 @@
   let fontMenuOpen = $state(false);
   let fontLoading = $state(false);
   let customFontLabel = $state<string | null>(null);
+  let customFontAsset = $state<CustomFontAsset | null>(null);
+  let bgImageDataUrl = $state<string | null>(null);
+  let animFrameDataUrls = $state<string[]>([]);
 
   let canvasEl: HTMLCanvasElement;
   let dotsEl: HTMLCanvasElement;
@@ -457,6 +461,7 @@
     inspectError = null;
     selectedFont = '';
     customFontLabel = null;
+    customFontAsset = null;
     Object.assign(cfg, PRESETS[name]);
     markDirty();
   }
@@ -472,6 +477,7 @@
     fontMenuOpen = false;
     selectedFont = name;
     customFontLabel = null;
+    customFontAsset = null;
     activePreset = null;
     markDirty();
     fontLoading = true;
@@ -678,23 +684,38 @@
     markDirty();
   }
 
+  function readFileAsDataUrl(file: File): Promise<string> {
+    return new Promise((res, rej) => {
+      const reader = new FileReader();
+      reader.onload = () => res(String(reader.result));
+      reader.onerror = () => rej(reader.error ?? new Error(`Failed to read ${file.name}`));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function decodeImageDataUrl(dataUrl: string): Promise<HTMLImageElement> {
+    return new Promise((res, rej) => {
+      const el = new Image();
+      el.onload = () => res(el);
+      el.onerror = () => rej(new Error('Failed to decode image asset.'));
+      el.src = dataUrl;
+    });
+  }
+
   async function onAnimFramesUpload(ev: Event) {
     const input = ev.target as HTMLInputElement;
     const files = Array.from(input.files ?? []);
     if (!files.length) return;
     const imgs: HTMLImageElement[] = [];
+    const urls: string[] = [];
     for (const file of files.slice(0, 12)) {
-      const url = URL.createObjectURL(file);
-      const img = await new Promise<HTMLImageElement>((res, rej) => {
-        const el = new Image();
-        el.onload = () => res(el);
-        el.onerror = rej;
-        el.src = url;
-      });
-      URL.revokeObjectURL(url);
+      const dataUrl = await readFileAsDataUrl(file);
+      const img = await decodeImageDataUrl(dataUrl);
+      urls.push(dataUrl);
       imgs.push(img);
     }
     cfg.animFrames = imgs;
+    animFrameDataUrls = urls;
     markDirty();
     input.value = '';
   }
@@ -880,18 +901,15 @@
     setBgTransform((cfg.bgZoom ?? 1) * factor, cfg.bgOffsetX ?? 0, cfg.bgOffsetY ?? 0);
   }
 
-  function onBgUpload(ev: Event) {
+  async function onBgUpload(ev: Event) {
     const input = ev.target as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      cfg.bgImage = img;
-      resetBgTransform();
-      URL.revokeObjectURL(url);
-    };
-    img.src = url;
+    const dataUrl = await readFileAsDataUrl(file);
+    const img = await decodeImageDataUrl(dataUrl);
+    cfg.bgImage = img;
+    bgImageDataUrl = dataUrl;
+    resetBgTransform();
     input.value = '';
   }
 
@@ -899,16 +917,111 @@
     const input = ev.target as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
+    const buf = await file.arrayBuffer();
+    const dataUrl = await readFileAsDataUrl(file);
     const name = 'CustomP86Font';
-    const face = new FontFace(name, await file.arrayBuffer());
+    const face = new FontFace(name, buf);
     await face.load();
     document.fonts.add(face);
     selectedFont = '';
-    customFontLabel = file.name.replace(/\.(ttf|otf|woff2?)$/i, '');
+    const label = file.name.replace(/\.(ttf|otf|woff2?)$/i, '');
+    customFontLabel = label;
+    customFontAsset = {
+      label,
+      mime: file.type || 'application/octet-stream',
+      dataUrl,
+    };
     activePreset = null;
     cfg.fontFamily = `"${name}", sans-serif`;
     markDirty();
     input.value = '';
+  }
+
+  function onSaveProject() {
+    const project = serializeProject(cfg, {
+      selectedFont,
+      bgImageDataUrl,
+      animFrameDataUrls,
+      customFont: customFontAsset,
+    });
+    const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `p86-${cfg.mode}-project.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notice = 'Saved project JSON.';
+  }
+
+  async function onLoadProject(ev: Event) {
+    const input = ev.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    buildError = null;
+    notice = null;
+    try {
+      const proj = parseProject(await file.text());
+
+      // Validate and decode ALL assets before touching any state
+      const nextBgImg = proj.assets.bgImage ? await decodeImageDataUrl(proj.assets.bgImage) : null;
+      const nextAnimImgs: HTMLImageElement[] = [];
+      for (const frameUrl of proj.assets.animFrames) {
+        nextAnimImgs.push(await decodeImageDataUrl(frameUrl));
+      }
+      let nextFontFace: FontFace | null = null;
+      if (proj.assets.customFont) {
+        const buf = await (await fetch(proj.assets.customFont.dataUrl)).arrayBuffer();
+        nextFontFace = new FontFace('CustomP86Font', buf);
+        await nextFontFace.load();
+      }
+      if (!nextFontFace && proj.selectedFont) {
+        const gf = GOOGLE_FONTS.find((f) => f.name === proj.selectedFont);
+        if (gf) {
+          await ensureGoogleFont(gf);
+          try {
+            await document.fonts.load(`${proj.config.fontWeight} 120px "${gf.name}"`, '0123456789');
+          } catch {
+            // Fall back silently if offline.
+          }
+        }
+      }
+
+      if (!window.confirm('Replace the current design with this project file?')) {
+        return;
+      }
+
+      // Apply mode first so mode layout defaults cannot overwrite saved config
+      activePreset = null;
+      inspectResult = null;
+      inspectError = null;
+      cfg.mode = proj.config.mode;
+      applyModeLayoutDefaults(proj.config.mode);
+      Object.assign(cfg, proj.config, { batteryStyle: 'none' });
+
+      cfg.bgImage = nextBgImg;
+      bgImageDataUrl = proj.assets.bgImage;
+      cfg.animFrames = nextAnimImgs;
+      animFrameDataUrls = [...proj.assets.animFrames];
+
+      if (nextFontFace && proj.assets.customFont) {
+        document.fonts.add(nextFontFace);
+        selectedFont = '';
+        customFontLabel = proj.assets.customFont.label;
+        customFontAsset = { ...proj.assets.customFont };
+      } else {
+        selectedFont = proj.selectedFont;
+        customFontLabel = null;
+        customFontAsset = null;
+      }
+
+      markDirty();
+      notice = `Loaded ${file.name}.`;
+    } catch (e) {
+      buildError = `Load failed: ${e instanceof Error ? e.message : String(e)}`;
+      logOpen = true;
+    }
   }
 
   async function onBinInspect(ev: Event) {
@@ -1627,7 +1740,7 @@
                     <input type="file" accept="image/*" multiple onchange={onAnimFramesUpload} class="hidden" />
                   </label>
                   {#if cfg.animFrames.length}
-                    <button type="button" class="btn" onclick={() => { cfg.animFrames = []; markDirty(); }}>Clear</button>
+                    <button type="button" class="btn" onclick={() => { cfg.animFrames = []; animFrameDataUrls = []; markDirty(); }}>Clear</button>
                   {/if}
                 </div>
               {/if}
@@ -1983,7 +2096,7 @@
                 <input type="file" accept="image/*" onchange={onBgUpload} class="hidden" />
               </label>
               {#if cfg.bgImage}
-                <button type="button" class="btn" onclick={() => { cfg.bgImage = null; resetBgTransform(); }}>Clear</button>
+                <button type="button" class="btn" onclick={() => { cfg.bgImage = null; bgImageDataUrl = null; resetBgTransform(); }}>Clear</button>
               {/if}
             </div>
 
@@ -2178,6 +2291,20 @@
       </div>
 
       <div class="dock-links">
+        <button
+          type="button"
+          class="dock-link"
+          disabled={flashing}
+          onclick={onSaveProject}
+        >
+          Save project
+        </button>
+
+        <label class="dock-link">
+          Load project
+          <input type="file" accept=".json,application/json" onchange={onLoadProject} class="hidden" />
+        </label>
+
         <label class="dock-link">
           Verify existing .bin
           <input type="file" accept=".bin" onchange={onBinInspect} class="hidden" />
