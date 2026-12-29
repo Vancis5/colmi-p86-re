@@ -553,6 +553,65 @@
     markEdited();
   }
 
+  function getSliderDefault(label: string): number | null {
+    const m = cfg.mode;
+    const byMode = <T,>(d: T, w: T, t: T, a: T) => (m === 'digital' ? d : m === 'weekday' ? w : m === 'telemetry' ? t : a);
+    const map: Record<string, number> = {
+      'Time X': 0,
+      'Font size': byMode(136, 120, 112, 96),
+      'Digit gap': 14,
+      'Line gap': byMode(134, 162, 130, 112),
+      'Hours Y': byMode(92, 86, 78, 204),
+      'Minutes Y': byMode(226, 248, 208, 316),
+      'Digit cell width': byMode(136, 94, 88, 76),
+      'Digit cell height': byMode(144, 130, 120, 104),
+      'Weekday size': 24,
+      'Weekday X': 0,
+      'Weekday Y': byMode(24, 30, 26, 160),
+      'Steps X': 110,
+      'Steps Y': 376,
+      'Calories X': 258,
+      'Calories Y': 376,
+      'Stat size': 24,
+      'Icon size': 20,
+      'Icon gap': 6,
+      'Anim X': 0,
+      'Anim Y': 24,
+      'Anim size': 120,
+      'Dial X': 0,
+      'Dial Y': 0,
+      'Numeral size': 112,
+      'Dial opacity': 100,
+      'Hour length': 108,
+      'Hour width': 12,
+      'Min length': 152,
+      'Min width': 8,
+      'Sec length': 166,
+      'Sec width': 4,
+      'Center dot': 7,
+      'Crop zoom': 1,
+      'Vignette': 0,
+      'Exposure': 100,
+      'Contrast': 0,
+      'Saturation': 100,
+      'Blur': 0,
+    };
+    return label in map ? map[label] : null;
+  }
+
+  function onPanelDblClick(e: MouseEvent) {
+    const target = e.target as HTMLElement | null;
+    if (!target || target.tagName !== 'INPUT' || (target as HTMLInputElement).type !== 'range') return;
+    const field = target.closest('.slider-field');
+    const label = field?.querySelector('.slider-label')?.textContent?.trim();
+    if (!label) return;
+    const def = getSliderDefault(label);
+    if (def === null) return;
+    const range = target as HTMLInputElement;
+    range.value = String(def);
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
   function resetLayout() {
     applyModeLayoutDefaults(cfg.mode);
     markEdited();
@@ -1144,7 +1203,8 @@
       </div>
     </div>
 
-    <div class="ov panel-scroll" {@attach overlayScroll}>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="ov panel-scroll" {@attach overlayScroll} ondblclick={onPanelDblClick}>
       <div class="sc body">
         <!-- Style tab -->
         <div
