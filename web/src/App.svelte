@@ -312,10 +312,21 @@
     calY: 376,
     dialStyle: 'typography',
     dialColor: '#27272a',
+    dialOffsetX: 0,
+    dialOffsetY: 0,
+    dialFontSize: 112,
+    dialOpacity: 100,
     hourHandColor: '#f4f4f5',
     minHandColor: '#f4f4f5',
     secHandColor: '#f59e0b',
     centerDotColor: '#f59e0b',
+    hourHandLen: 108,
+    hourHandWidth: 12,
+    minHandLen: 152,
+    minHandWidth: 8,
+    secHandLen: 166,
+    secHandWidth: 4,
+    centerDotSize: 7,
     showSecHand: true,
     animFrames: [],
     animAccent: '#f59e0b',
@@ -490,6 +501,18 @@
       cfg.digitH = 144;
       cfg.hourY = 92;
       cfg.minY = 226;
+    } else if (mode === 'analog') {
+      cfg.dialOffsetX = 0;
+      cfg.dialOffsetY = 0;
+      cfg.dialFontSize = 112;
+      cfg.dialOpacity = 100;
+      cfg.hourHandLen = 108;
+      cfg.hourHandWidth = 12;
+      cfg.minHandLen = 152;
+      cfg.minHandWidth = 8;
+      cfg.secHandLen = 166;
+      cfg.secHandWidth = 4;
+      cfg.centerDotSize = 7;
     }
   }
 
@@ -579,10 +602,21 @@
       cfg.calY,
       cfg.dialStyle,
       cfg.dialColor,
+      cfg.dialOffsetX,
+      cfg.dialOffsetY,
+      cfg.dialFontSize,
+      cfg.dialOpacity,
       cfg.hourHandColor,
       cfg.minHandColor,
       cfg.secHandColor,
       cfg.centerDotColor,
+      cfg.hourHandLen,
+      cfg.hourHandWidth,
+      cfg.minHandLen,
+      cfg.minHandWidth,
+      cfg.secHandLen,
+      cfg.secHandWidth,
+      cfg.centerDotSize,
       cfg.showSecHand,
       cfg.animFrames,
       cfg.animAccent,
@@ -1353,6 +1387,72 @@
                     onchange={markEdited}
                   />
                 </label>
+              </div>
+
+              <div class="grid-2">
+                <label class="slider-field">
+                  <span class="slider-label">Dial X</span>
+                  <span class="slider-val">{cfg.dialOffsetX ?? 0}</span>
+                  <input type="range" min="-40" max="40" bind:value={cfg.dialOffsetX} oninput={markEdited} style="--slider-progress: {pct(cfg.dialOffsetX ?? 0, -40, 40)}" class="range-slider" />
+                </label>
+                <label class="slider-field">
+                  <span class="slider-label">Dial Y</span>
+                  <span class="slider-val">{cfg.dialOffsetY ?? 0}</span>
+                  <input type="range" min="-40" max="40" bind:value={cfg.dialOffsetY} oninput={markEdited} style="--slider-progress: {pct(cfg.dialOffsetY ?? 0, -40, 40)}" class="range-slider" />
+                </label>
+                {#if cfg.dialStyle === 'typography'}
+                  <label class="slider-field">
+                    <span class="slider-label">Numeral size</span>
+                    <span class="slider-val">{cfg.dialFontSize ?? 112} px</span>
+                    <input type="range" min="48" max="150" bind:value={cfg.dialFontSize} oninput={markEdited} style="--slider-progress: {pct(cfg.dialFontSize ?? 112, 48, 150)}" class="range-slider" />
+                  </label>
+                {/if}
+                <label class="slider-field">
+                  <span class="slider-label">Dial opacity</span>
+                  <span class="slider-val">{cfg.dialOpacity ?? 100}%</span>
+                  <input type="range" min="10" max="100" bind:value={cfg.dialOpacity} oninput={markEdited} style="--slider-progress: {pct(cfg.dialOpacity ?? 100, 10, 100)}" class="range-slider" />
+                </label>
+                <label class="slider-field">
+                  <span class="slider-label">Hour length</span>
+                  <span class="slider-val">{cfg.hourHandLen ?? 108}</span>
+                  <input type="range" min="50" max="150" bind:value={cfg.hourHandLen} oninput={markEdited} style="--slider-progress: {pct(cfg.hourHandLen ?? 108, 50, 150)}" class="range-slider" />
+                </label>
+                <label class="slider-field">
+                  <span class="slider-label">Hour width</span>
+                  <span class="slider-val">{cfg.hourHandWidth ?? 12}</span>
+                  <input type="range" min="4" max="24" bind:value={cfg.hourHandWidth} oninput={markEdited} style="--slider-progress: {pct(cfg.hourHandWidth ?? 12, 4, 24)}" class="range-slider" />
+                </label>
+                <label class="slider-field">
+                  <span class="slider-label">Min length</span>
+                  <span class="slider-val">{cfg.minHandLen ?? 152}</span>
+                  <input type="range" min="70" max="180" bind:value={cfg.minHandLen} oninput={markEdited} style="--slider-progress: {pct(cfg.minHandLen ?? 152, 70, 180)}" class="range-slider" />
+                </label>
+                <label class="slider-field">
+                  <span class="slider-label">Min width</span>
+                  <span class="slider-val">{cfg.minHandWidth ?? 8}</span>
+                  <input type="range" min="3" max="18" bind:value={cfg.minHandWidth} oninput={markEdited} style="--slider-progress: {pct(cfg.minHandWidth ?? 8, 3, 18)}" class="range-slider" />
+                </label>
+                {#if cfg.showSecHand}
+                  <label class="slider-field">
+                    <span class="slider-label">Sec length</span>
+                    <span class="slider-val">{cfg.secHandLen ?? 166}</span>
+                    <input type="range" min="80" max="184" bind:value={cfg.secHandLen} oninput={markEdited} style="--slider-progress: {pct(cfg.secHandLen ?? 166, 80, 184)}" class="range-slider" />
+                  </label>
+                  <label class="slider-field">
+                    <span class="slider-label">Sec width</span>
+                    <span class="slider-val">{cfg.secHandWidth ?? 4}</span>
+                    <input type="range" min="2" max="10" bind:value={cfg.secHandWidth} oninput={markEdited} style="--slider-progress: {pct(cfg.secHandWidth ?? 4, 2, 10)}" class="range-slider" />
+                  </label>
+                {/if}
+                <label class="slider-field">
+                  <span class="slider-label">Center dot</span>
+                  <span class="slider-val">{cfg.centerDotSize ?? 7} px</span>
+                  <input type="range" min="3" max="18" bind:value={cfg.centerDotSize} oninput={markEdited} style="--slider-progress: {pct(cfg.centerDotSize ?? 7, 3, 18)}" class="range-slider" />
+                </label>
+              </div>
+
+              <div class="row">
+                <button type="button" class="btn" style="flex: 1" onclick={resetLayout}>Reset layout</button>
               </div>
             {:else}
               {#if cfg.mode === 'animated'}

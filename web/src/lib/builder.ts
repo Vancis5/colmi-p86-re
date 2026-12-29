@@ -52,10 +52,21 @@ export interface StudioConfig extends TwoToneConfig {
   calY: number;
   dialStyle: 'typography' | 'ticks' | 'minimal' | 'none';
   dialColor: string;
+  dialOffsetX?: number;
+  dialOffsetY?: number;
+  dialFontSize?: number;
+  dialOpacity?: number;
   hourHandColor: string;
   minHandColor: string;
   secHandColor: string;
   centerDotColor: string;
+  hourHandLen?: number;
+  hourHandWidth?: number;
+  minHandLen?: number;
+  minHandWidth?: number;
+  secHandLen?: number;
+  secHandWidth?: number;
+  centerDotSize?: number;
   showSecHand: boolean;
   animFrames: HTMLImageElement[];
   animAccent: string;
@@ -249,14 +260,17 @@ function drawTelemetryIcons(ctx: CanvasRenderingContext2D, cfg: StudioConfig) {
 }
 
 function drawAnalogDial(ctx: CanvasRenderingContext2D, cfg: StudioConfig, w: number, h: number) {
-  const cx = w / 2;
-  const cy = h / 2;
+  const cx = w / 2 + (cfg.dialOffsetX ?? 0);
+  const cy = h / 2 + (cfg.dialOffsetY ?? 0);
+  const ox = cfg.dialOffsetX ?? 0;
+  const oy = cfg.dialOffsetY ?? 0;
   ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, (cfg.dialOpacity ?? 100) / 100));
   ctx.fillStyle = cfg.dialColor;
   ctx.strokeStyle = cfg.dialColor;
 
   if (cfg.dialStyle === 'typography') {
-    const dialFontSize = 112;
+    const dialFontSize = cfg.dialFontSize ?? 112;
     ctx.font = `700 ${dialFontSize}px ${cfg.fontFamily}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
@@ -264,13 +278,13 @@ function drawAnalogDial(ctx: CanvasRenderingContext2D, cfg: StudioConfig, w: num
       const m = ctx.measureText(text);
       const asc = m.actualBoundingBoxAscent || dialFontSize * 0.72;
       const desc = m.actualBoundingBoxDescent || 0;
-      const ox = ((m.actualBoundingBoxLeft || 0) - (m.actualBoundingBoxRight || 0)) / 2;
-      ctx.fillText(text, x + ox, y + (asc - desc) / 2);
+      const dx = ((m.actualBoundingBoxLeft || 0) - (m.actualBoundingBoxRight || 0)) / 2;
+      ctx.fillText(text, x + dx, y + (asc - desc) / 2);
     };
-    drawCentered('12', cx, 78);
-    drawCentered('6', cx, h - 78);
-    drawCentered('9', 64, cy);
-    drawCentered('3', w - 64, cy);
+    drawCentered('12', cx, 78 + oy);
+    drawCentered('6', cx, h - 78 + oy);
+    drawCentered('9', 64 + ox, cy);
+    drawCentered('3', w - 64 + ox, cy);
   } else if (cfg.dialStyle === 'ticks') {
     for (let i = 0; i < 60; i++) {
       const ang = (i * Math.PI) / 30 - Math.PI / 2;
@@ -422,13 +436,14 @@ function renderHandSprite(len: number, thick: number, color: string): RawSprite 
   return imageDataToRaw(ctx.getImageData(0, 0, w, h));
 }
 
-function renderCenterPin(color: string): RawSprite {
-  const sz = 18;
+function renderCenterPin(color: string, radius = 7): RawSprite {
+  const r = Math.max(2, Math.min(24, radius));
+  const sz = Math.max(18, r * 2 + 4);
   const [c, ctx] = makeCanvas(sz, sz);
   ctx.clearRect(0, 0, sz, sz);
   ctx.fillStyle = color;
   ctx.beginPath();
-  ctx.arc(sz / 2, sz / 2, 7, 0, Math.PI * 2);
+  ctx.arc(sz / 2, sz / 2, r, 0, Math.PI * 2);
   ctx.fill();
   return imageDataToRaw(ctx.getImageData(0, 0, sz, sz));
 }
@@ -499,12 +514,12 @@ export function renderMockFrame(
       ctx.fill();
       ctx.restore();
     };
-    drawHand(hh * 30 + mm * 0.5, 108, 12, sc.hourHandColor);
-    drawHand(mm * 6, 152, 8, sc.minHandColor);
-    if (sc.showSecHand) drawHand((sec % 60) * 6, 166, 4, sc.secHandColor);
+    drawHand(hh * 30 + mm * 0.5, sc.hourHandLen ?? 108, sc.hourHandWidth ?? 12, sc.hourHandColor);
+    drawHand(mm * 6, sc.minHandLen ?? 152, sc.minHandWidth ?? 8, sc.minHandColor);
+    if (sc.showSecHand) drawHand((sec % 60) * 6, sc.secHandLen ?? 166, sc.secHandWidth ?? 4, sc.secHandColor);
     ctx.fillStyle = sc.centerDotColor || (sc.showSecHand ? sc.secHandColor : sc.hourHandColor);
     ctx.beginPath();
-    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+    ctx.arc(cx, cy, sc.centerDotSize ?? 7, 0, Math.PI * 2);
     ctx.fill();
     return;
   }
@@ -574,18 +589,24 @@ export async function buildFace(cfg: StudioConfig): Promise<BuildOutput> {
     ver = 0x000a;
     const cx = SCREEN_W / 2;
     const cy = SCREEN_H / 2;
-    const hSp = renderHandSprite(108, 12, cfg.hourHandColor);
-    const mSp = renderHandSprite(152, 8, cfg.minHandColor);
+    const hLen = cfg.hourHandLen ?? 108;
+    const hW = cfg.hourHandWidth ?? 12;
+    const mLen = cfg.minHandLen ?? 152;
+    const mW = cfg.minHandWidth ?? 8;
+    const sLen = cfg.secHandLen ?? 166;
+    const sW = cfg.secHandWidth ?? 4;
+    const hSp = renderHandSprite(hLen, hW, cfg.hourHandColor);
+    const mSp = renderHandSprite(mLen, mW, cfg.minHandColor);
     const hId = sprites.length; sprites.push(hSp);
     const mId = sprites.length; sprites.push(mSp);
-    widgets.push({ type: 0x0a, handId: 0, x: Math.round(cx - hSp.w / 2), y: cy - 108, sprite: hId, pivot: [cx, cy] });
-    widgets.push({ type: 0x0a, handId: 1, x: Math.round(cx - mSp.w / 2), y: cy - 152, sprite: mId, pivot: [cx, cy] });
+    widgets.push({ type: 0x0a, handId: 0, x: Math.round(cx - hSp.w / 2), y: cy - hLen, sprite: hId, pivot: [cx, cy] });
+    widgets.push({ type: 0x0a, handId: 1, x: Math.round(cx - mSp.w / 2), y: cy - mLen, sprite: mId, pivot: [cx, cy] });
     if (cfg.showSecHand) {
-      const sSp = renderHandSprite(166, 4, cfg.secHandColor);
+      const sSp = renderHandSprite(sLen, sW, cfg.secHandColor);
       const sId = sprites.length; sprites.push(sSp);
-      widgets.push({ type: 0x0a, handId: 2, x: Math.round(cx - sSp.w / 2), y: cy - 166, sprite: sId, pivot: [cx, cy] });
+      widgets.push({ type: 0x0a, handId: 2, x: Math.round(cx - sSp.w / 2), y: cy - sLen, sprite: sId, pivot: [cx, cy] });
     }
-    const pinSp = renderCenterPin(cfg.centerDotColor || (cfg.showSecHand ? cfg.secHandColor : cfg.hourHandColor));
+    const pinSp = renderCenterPin(cfg.centerDotColor || (cfg.showSecHand ? cfg.secHandColor : cfg.hourHandColor), cfg.centerDotSize ?? 7);
     const pinId = sprites.length; sprites.push(pinSp);
     widgets.push({ type: 0x00, x: Math.round(cx - pinSp.w / 2), y: Math.round(cy - pinSp.h / 2), sprite: pinId });
   } else {
