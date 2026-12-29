@@ -42,6 +42,8 @@ export interface StudioConfig extends TwoToneConfig {
   weekdayFull: boolean;
   statColor: string;
   statSize: number;
+  statIconSize: number;
+  statIconGap: number;
   stepsX: number;
   stepsY: number;
   calX: number;
@@ -201,7 +203,45 @@ export function drawBackground(ctx: CanvasRenderingContext2D, cfg: TwoToneConfig
   }
   if (cfg.mode === 'analog') {
     drawAnalogDial(ctx, cfg as StudioConfig, w, h);
+  } else if (cfg.mode === 'telemetry') {
+    drawTelemetryIcons(ctx, cfg as StudioConfig);
   }
+}
+
+function drawTelemetryIcons(ctx: CanvasRenderingContext2D, cfg: StudioConfig) {
+  const sz = cfg.statIconSize ?? 20;
+  const gap = cfg.statIconGap ?? 6;
+  const drawIcon = (cx: number, bottomY: number, drawPath: () => void) => {
+    ctx.save();
+    ctx.translate(cx - sz / 2, bottomY - sz);
+    ctx.scale(sz / 24, sz / 24);
+    ctx.fillStyle = cfg.statColor;
+    drawPath();
+    ctx.restore();
+  };
+
+  // Steps: two staggered minimal footprints
+  drawIcon(cfg.stepsX, cfg.stepsY - gap, () => {
+    ctx.beginPath();
+    ctx.ellipse(8.2, 8.5, 2.7, 4.3, -0.15, 0, Math.PI * 2);
+    ctx.ellipse(9.2, 16.2, 2.0, 2.6, 0.1, 0, Math.PI * 2);
+    ctx.ellipse(15.8, 11.5, 2.7, 4.3, 0.15, 0, Math.PI * 2);
+    ctx.ellipse(14.8, 19.2, 2.0, 2.6, -0.1, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Calories: minimal flame
+  drawIcon(cfg.calX, cfg.calY - gap, () => {
+    ctx.beginPath();
+    ctx.moveTo(12, 2.5);
+    ctx.bezierCurveTo(16.5, 7, 19, 10.5, 19, 14.5);
+    ctx.arc(12, 14.5, 7, 0, Math.PI, false);
+    ctx.bezierCurveTo(5, 11.5, 7.5, 9, 9, 7);
+    ctx.bezierCurveTo(9, 9.5, 10.2, 10.5, 11, 10.5);
+    ctx.bezierCurveTo(10.5, 7.5, 11, 5, 12, 2.5);
+    ctx.closePath();
+    ctx.fill();
+  });
 }
 
 function drawAnalogDial(ctx: CanvasRenderingContext2D, cfg: StudioConfig, w: number, h: number) {
@@ -625,6 +665,8 @@ export async function buildTwoToneFace(cfg: TwoToneConfig): Promise<BuildOutput>
     weekdayFull: true,
     statColor: '#4ade80',
     statSize: 24,
+    statIconSize: 20,
+    statIconGap: 6,
     stepsX: 110,
     stepsY: 376,
     calX: 258,
