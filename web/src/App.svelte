@@ -1233,7 +1233,7 @@
                     ['secHandColor', 'Sec hand'],
                     ['centerDotColor', 'Center dot'],
                   ] as [key, label]}
-                    <div class="color-item">
+                    <div class="color-item" style={key === 'bgColor' && cfg.bgImage ? 'opacity: 0.55' : undefined}>
                       <input
                         type="color"
                         aria-label={`Pick ${label} color`}
@@ -1242,7 +1242,7 @@
                         class="swatch-input"
                       />
                       <span class="color-meta">
-                        <span class="color-label">{label}</span>
+                        <span class="color-label">{label}{key === 'bgColor' && cfg.bgImage ? ' (hidden by image)' : ''}</span>
                         <input
                           type="text"
                           class="color-hex-input"
@@ -1265,7 +1265,7 @@
                     ...(cfg.mode === 'telemetry' ? [['statColor', 'Stats']] : []),
                     ...(cfg.mode === 'animated' ? [['animAccent', 'Animation']] : []),
                   ] as [key, label]}
-                    <div class="color-item">
+                    <div class="color-item" style={key === 'bgColor' && cfg.bgImage ? 'opacity: 0.55' : undefined}>
                       <input
                         type="color"
                         aria-label={`Pick ${label} color`}
@@ -1274,7 +1274,7 @@
                         class="swatch-input"
                       />
                       <span class="color-meta">
-                        <span class="color-label">{label}</span>
+                        <span class="color-label">{label}{key === 'bgColor' && cfg.bgImage ? ' (hidden by image)' : ''}</span>
                         <input
                           type="text"
                           class="color-hex-input"
