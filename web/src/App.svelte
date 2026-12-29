@@ -147,7 +147,7 @@
     return null;
   }
 
-  type ColorKey = 'hourColor' | 'minColor' | 'bgColor' | 'weekdayColor' | 'statColor' | 'dialColor' | 'hourHandColor' | 'minHandColor' | 'secHandColor' | 'animAccent';
+  type ColorKey = 'hourColor' | 'minColor' | 'bgColor' | 'weekdayColor' | 'statColor' | 'dialColor' | 'hourHandColor' | 'minHandColor' | 'secHandColor' | 'centerDotColor' | 'animAccent';
 
   function onHexInput(key: ColorKey, e: Event) {
     const v = normalizeHex((e.currentTarget as HTMLInputElement).value);
@@ -221,6 +221,7 @@
       hourHandColor: '#18181b',
       minHandColor: '#18181b',
       secHandColor: '#dc2626',
+      centerDotColor: '#dc2626',
       showSecHand: true,
       fontFamily: 'Georgia, serif',
     },
@@ -313,6 +314,7 @@
     hourHandColor: '#f4f4f5',
     minHandColor: '#f4f4f5',
     secHandColor: '#f59e0b',
+    centerDotColor: '#f59e0b',
     showSecHand: true,
     animFrames: [],
     animAccent: '#f59e0b',
@@ -568,6 +570,7 @@
       cfg.hourHandColor,
       cfg.minHandColor,
       cfg.secHandColor,
+      cfg.centerDotColor,
       cfg.showSecHand,
       cfg.animFrames,
       cfg.animAccent,
@@ -1125,6 +1128,7 @@
                     ['hourHandColor', 'Hour hand'],
                     ['minHandColor', 'Min hand'],
                     ['secHandColor', 'Sec hand'],
+                    ['centerDotColor', 'Center dot'],
                   ] as [key, label]}
                     <div class="color-item">
                       <input

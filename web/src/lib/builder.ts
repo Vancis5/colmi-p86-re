@@ -54,6 +54,7 @@ export interface StudioConfig extends TwoToneConfig {
   hourHandColor: string;
   minHandColor: string;
   secHandColor: string;
+  centerDotColor: string;
   showSecHand: boolean;
   animFrames: HTMLImageElement[];
   animAccent: string;
@@ -499,7 +500,7 @@ export function renderMockFrame(
     drawHand(hh * 30 + mm * 0.5, 108, 12, sc.hourHandColor);
     drawHand(mm * 6, 152, 8, sc.minHandColor);
     if (sc.showSecHand) drawHand(210, 166, 4, sc.secHandColor);
-    ctx.fillStyle = sc.showSecHand ? sc.secHandColor : sc.hourHandColor;
+    ctx.fillStyle = sc.centerDotColor || (sc.showSecHand ? sc.secHandColor : sc.hourHandColor);
     ctx.beginPath();
     ctx.arc(cx, cy, 7, 0, Math.PI * 2);
     ctx.fill();
@@ -580,7 +581,7 @@ export async function buildFace(cfg: StudioConfig): Promise<BuildOutput> {
       const sId = sprites.length; sprites.push(sSp);
       widgets.push({ type: 0x0a, handId: 2, x: Math.round(cx - sSp.w / 2), y: cy - 166, sprite: sId, pivot: [cx, cy] });
     }
-    const pinSp = renderCenterPin(cfg.showSecHand ? cfg.secHandColor : cfg.hourHandColor);
+    const pinSp = renderCenterPin(cfg.centerDotColor || (cfg.showSecHand ? cfg.secHandColor : cfg.hourHandColor));
     const pinId = sprites.length; sprites.push(pinSp);
     widgets.push({ type: 0x00, x: Math.round(cx - pinSp.w / 2), y: Math.round(cy - pinSp.h / 2), sprite: pinId });
   } else {
@@ -688,6 +689,7 @@ export async function buildTwoToneFace(cfg: TwoToneConfig): Promise<BuildOutput>
     hourHandColor: '#f4f4f5',
     minHandColor: '#f4f4f5',
     secHandColor: '#ff9f0a',
+    centerDotColor: '#ff9f0a',
     showSecHand: true,
     animFrames: [],
     animAccent: '#ff9f0a',
