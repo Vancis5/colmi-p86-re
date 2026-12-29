@@ -476,6 +476,7 @@ export function renderMockFrame(
   timeStr = '1234',
   layout?: DigitLayout,
   animFrameIdx = 0,
+  sec = 35,
 ) {
   const ctx = canvas.getContext('2d')!;
   drawBackground(ctx, cfg, SCREEN_W, SCREEN_H);
@@ -499,7 +500,7 @@ export function renderMockFrame(
     };
     drawHand(hh * 30 + mm * 0.5, 108, 12, sc.hourHandColor);
     drawHand(mm * 6, 152, 8, sc.minHandColor);
-    if (sc.showSecHand) drawHand(210, 166, 4, sc.secHandColor);
+    if (sc.showSecHand) drawHand((sec % 60) * 6, 166, 4, sc.secHandColor);
     ctx.fillStyle = sc.centerDotColor || (sc.showSecHand ? sc.secHandColor : sc.hourHandColor);
     ctx.beginPath();
     ctx.arc(cx, cy, 7, 0, Math.PI * 2);

@@ -359,7 +359,15 @@
   }
 
   let mockTime = $state('2359');
+  let mockSec = $state(35);
+  let liveTime = $state(false);
   let animFrameIdx = $state(0);
+
+  function syncLiveClock() {
+    const d = new Date();
+    mockTime = `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+    mockSec = d.getSeconds();
+  }
   let building = $state(false);
   let buildDirty = $state(false);
   let buildResult = $state<BuildOutput | null>(null);
@@ -578,9 +586,26 @@
       cfg.animY,
       cfg.animSize,
       mockTime,
+      mockSec,
       animFrameIdx,
     ];
-    renderMockFrame(canvasEl, cfg, mockTime, undefined, animFrameIdx);
+    renderMockFrame(canvasEl, cfg, mockTime, undefined, animFrameIdx, mockSec);
+  });
+
+  $effect(() => {
+    const animateSec = cfg.mode === 'analog' && cfg.showSecHand;
+    if (!liveTime && !animateSec) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!liveTime && reduced) return;
+    if (liveTime) syncLiveClock();
+    const id = setInterval(() => {
+      if (liveTime) {
+        syncLiveClock();
+      } else {
+        mockSec = (mockSec + 1) % 60;
+      }
+    }, 1000);
+    return () => clearInterval(id);
   });
 
   $effect(() => {
@@ -992,12 +1017,26 @@
         <button
           type="button"
           class="btn font-mono"
-          aria-pressed={mockTime === t}
-          onclick={() => (mockTime = t)}
+          aria-pressed={!liveTime && mockTime === t}
+          onclick={() => {
+            liveTime = false;
+            mockTime = t;
+          }}
         >
           {t.slice(0, 2)}:{t.slice(2)}
         </button>
       {/each}
+      <button
+        type="button"
+        class="btn font-mono"
+        aria-pressed={liveTime}
+        onclick={() => {
+          liveTime = true;
+          syncLiveClock();
+        }}
+      >
+        Live
+      </button>
     </div>
   </section>
 
