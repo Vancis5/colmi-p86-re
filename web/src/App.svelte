@@ -1427,7 +1427,7 @@
                 </label>
 
                 <label class="slider-field">
-                  <span class="slider-label">Gap</span>
+                  <span class="slider-label">Digit gap</span>
                   <span class="slider-val">{cfg.digitGap} px</span>
                   <input
                     type="range"
@@ -1436,6 +1436,24 @@
                     bind:value={cfg.digitGap}
                     oninput={markEdited}
                     style="--slider-progress: {pct(cfg.digitGap, 0, 40)}"
+                    class="range-slider"
+                  />
+                </label>
+
+                <label class="slider-field">
+                  <span class="slider-label">Line gap</span>
+                  <span class="slider-val">{cfg.minY - cfg.hourY} px</span>
+                  <input
+                    type="range"
+                    min="80"
+                    max="240"
+                    value={Math.max(80, Math.min(240, cfg.minY - cfg.hourY))}
+                    oninput={(e) => {
+                      const gap = Number((e.currentTarget as HTMLInputElement).value);
+                      cfg.minY = Math.max(140, Math.min(340, cfg.hourY + gap));
+                      markEdited();
+                    }}
+                    style="--slider-progress: {pct(Math.max(80, Math.min(240, cfg.minY - cfg.hourY)), 80, 240)}"
                     class="range-slider"
                   />
                 </label>
@@ -1469,7 +1487,7 @@
                 </label>
 
                 <label class="slider-field">
-                  <span class="slider-label">Digit width</span>
+                  <span class="slider-label">Digit cell width</span>
                   <span class="slider-val">{cfg.digitW}</span>
                   <input
                     type="range"
@@ -1483,7 +1501,7 @@
                 </label>
 
                 <label class="slider-field">
-                  <span class="slider-label">Digit height</span>
+                  <span class="slider-label">Digit cell height</span>
                   <span class="slider-val">{cfg.digitH}</span>
                   <input
                     type="range"
