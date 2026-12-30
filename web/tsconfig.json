@@ -7,7 +7,7 @@
     "noEmit": true,
     "isolatedModules": true,
     "skipLibCheck": true,
-    "types": ["vite/client", "web-bluetooth"]
+    "types": ["vite/client"]
   },
   "include": ["src/**/*.ts", "src/**/*.svelte"]
 }

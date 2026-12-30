@@ -11,10 +11,11 @@
     type FaceMode,
     type StudioConfig,
   } from './lib/builder.ts';
-  import { flashFaceBle } from './lib/ble.ts';
   import { generateFlasherScript } from './lib/flasher.ts';
   import { simulateWatch, type VerifyReport } from './lib/verifier.ts';
   import { parseProject, serializeProject, type CustomFontAsset } from './lib/project.ts';
+  import { OFFICIAL_HAND_SETS } from './lib/officialHands.ts';
+  import { type CustomHandLayer } from './lib/builder.ts';
   import { sha256Hex } from './lib/rle.ts';
 
   type GoogleFont = { name: string; weight: number; group: string };
@@ -357,6 +358,44 @@
   let customFontAsset = $state<CustomFontAsset | null>(null);
   let bgImageDataUrl = $state<string | null>(null);
   let animFrameDataUrls = $state<string[]>([]);
+  let selectedOfficialHandSet = $state('');
+
+  async function onHandSelect(value: string) {
+    if (value.startsWith('official:')) {
+      const id = value.slice('official:'.length);
+      const set = OFFICIAL_HAND_SETS.find((s) => s.id === id);
+      if (!set) return;
+      try {
+        const layers: CustomHandLayer[] = [];
+        for (const h of set.hands) {
+          const res = await fetch(`/official/hands/${h.file}`);
+          if (!res.ok) throw new Error(`HTTP ${res.status} loading ${h.file}`);
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => { URL.revokeObjectURL(url); resolve(el); };
+            el.onerror = () => { URL.revokeObjectURL(url); reject(new Error(`Decode failed: ${h.file}`)); };
+            el.src = url;
+          });
+          layers.push({ handId: h.handId, img, x: h.x, y: h.y, w: h.w, h: h.h, pivot: h.pivot });
+        }
+        selectedOfficialHandSet = id;
+        cfg.customHands = layers;
+        markEdited();
+      } catch (e) {
+        buildError = `Hand set load failed: ${e instanceof Error ? e.message : String(e)}`;
+        logOpen = true;
+      }
+      return;
+    }
+    selectedOfficialHandSet = '';
+    cfg.customHands = null;
+    cfg.handStyle = value as StudioConfig['handStyle'];
+    markEdited();
+  }
+
+
 
   let canvasEl: HTMLCanvasElement;
   let dotsEl: HTMLCanvasElement;
@@ -380,6 +419,7 @@
 
   let mockTime = $state('2359');
   let mockSec = $state(35);
+  let mockWeekday = $state(3);
   let liveTime = $state(false);
   let animFrameIdx = $state(0);
 
@@ -387,6 +427,7 @@
     const d = new Date();
     mockTime = `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
     mockSec = d.getSeconds();
+    mockWeekday = d.getDay();
   }
   let building = $state(false);
   let buildDirty = $state(false);
@@ -398,9 +439,6 @@
   let inspectResult = $state<{ name: string; report: VerifyReport; sha256: string; bin: Uint8Array } | null>(null);
   let inspectError = $state<string | null>(null);
 
-  let flashing = $state(false);
-  let flashPct = $state(0);
-  let bleLogs = $state<string[]>([]);
   let logOpen = $state(false);
   let notice = $state<string | null>(null);
 
@@ -408,6 +446,10 @@
   let activeReport = $derived(inspectResult ? inspectResult.report : buildResult?.report ?? null);
   let activeSha = $derived(inspectResult ? inspectResult.sha256 : buildResult?.sha256 ?? null);
   let activeError = $derived(buildError || inspectError);
+  let activeModeIdx = $derived(Math.max(0, MODES.findIndex((m) => m.id === cfg.mode)));
+  let activeTabIdx = $derived(Math.max(0, TABS.findIndex((t) => t.id === activeTab)));
+  let isVerified = $derived(!building && !buildDirty && !activeError && !!activeReport && !!activeSha);
+  let canDownload = $derived(!building && !buildDirty && !buildError && !inspectResult && !!buildResult);
 
   let fontButtonLabel = $derived(
     fontLoading
@@ -763,6 +805,7 @@
       cfg.batteryX,
       cfg.batteryY,
       cfg.handStyle,
+      cfg.customHands,
       cfg.dialStyle,
       cfg.dialColor,
       cfg.dialOffsetX,
@@ -788,9 +831,10 @@
       cfg.animSize,
       mockTime,
       mockSec,
+      mockWeekday,
       animFrameIdx,
     ];
-    renderMockFrame(canvasEl, cfg, mockTime, undefined, animFrameIdx, mockSec);
+    renderMockFrame(canvasEl, cfg, mockTime, undefined, animFrameIdx, mockSec, mockWeekday);
   });
 
   $effect(() => {
@@ -1043,11 +1087,10 @@
     input.value = '';
   }
 
-  async function downloadBin() {
-    const fresh = await runBuild();
-    if (!fresh) return;
-    const verHex = `0x${fresh.report.ver.toString(16).padStart(4, '0')}`;
-    const blob = new Blob([new Uint8Array(fresh.bin)], { type: 'application/octet-stream' });
+  function downloadBin() {
+    if (!canDownload || !buildResult) return;
+    const verHex = `0x${buildResult.report.ver.toString(16).padStart(4, '0')}`;
+    const blob = new Blob([new Uint8Array(buildResult.bin)], { type: 'application/octet-stream' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `p86_${cfg.mode}_${verHex}.bin`;
@@ -1055,43 +1098,17 @@
     URL.revokeObjectURL(a.href);
   }
 
-  async function downloadFlasher() {
-    const fresh = await runBuild();
-    if (!fresh) return;
-    const verHex = `0x${fresh.report.ver.toString(16).padStart(4, '0')}`;
+  function downloadFlasher() {
+    if (!canDownload || !buildResult) return;
+    const verHex = `0x${buildResult.report.ver.toString(16).padStart(4, '0')}`;
     const faceName = `p86_${cfg.mode}_${verHex}.bin`;
-    const script = generateFlasherScript(fresh.bin, faceName, fresh.sha256);
+    const script = generateFlasherScript(buildResult.bin, faceName, buildResult.sha256);
     const blob = new Blob([script], { type: 'text/x-python;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `flash_${faceName.replace(/\.bin$/i, '').replace(/[^a-z0-9._-]+/gi, '_')}.pyw`;
     a.click();
     URL.revokeObjectURL(a.href);
-  }
-
-  async function handleFlash() {
-    if (flashing) return;
-    const fresh = await runBuild();
-    if (!fresh) return;
-    flashing = true;
-    flashPct = 0;
-    bleLogs = [];
-    notice = null;
-    try {
-      await flashFaceBle(fresh.bin, {
-        onLog: (m) => (bleLogs = [...bleLogs, m]),
-        onProgress: (p) => (flashPct = p),
-      });
-    } catch (e) {
-      const raw = e instanceof Error ? e.message : String(e);
-      bleLogs = [...bleLogs, `ERROR: ${raw}`];
-      const cancelled =
-        (e instanceof DOMException && e.name === 'NotFoundError') ||
-        /requestDevice\(\)|User cancelled|No device selected/i.test(raw);
-      notice = cancelled ? 'No watch picked. Hit Flash to try again.' : raw;
-    } finally {
-      flashing = false;
-    }
   }
 
   // Interactive dot grid on the watch stage
@@ -1285,7 +1302,7 @@
   <section class="stage" aria-label="Watch face preview stage">
     <header class="stage-header">
       <h1>Colmi Studio</h1>
-      <span class="stage-meta">P86 · 368×448, Web Bluetooth</span>
+      <span class="stage-meta">P86 · 368×448</span>
     </header>
 
     <div class="watch-wrap">
@@ -1314,6 +1331,7 @@
           onclick={() => {
             liveTime = false;
             mockTime = t;
+            mockWeekday = 3;
           }}
         >
           {t.slice(0, 2)}:{t.slice(2)}
@@ -1335,21 +1353,49 @@
 
   <!-- Right side panel -->
   <aside class="sidebar" aria-label="Face settings">
+    <div class="project-bar">
+      <span class="project-title">Project</span>
+      <div class="project-actions">
+        <label class="btn btn-compact" role="button" tabindex="0">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+          </svg>
+          <span>Load</span>
+          <input type="file" accept=".json,application/json" onchange={onLoadProject} class="hidden" />
+        </label>
+        <button type="button" class="btn btn-compact" onclick={onSaveProject}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
+            <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" />
+            <path d="M7 3v4a1 1 0 0 0 1 1h7" />
+          </svg>
+          <span>Save</span>
+        </button>
+      </div>
+    </div>
+
     <div class="sidebar-top">
       <!-- Face type -->
       <div class="section-group">
         <h2>Face type</h2>
         <div class="mode-seg" role="group" aria-label="Face type">
-          {#each MODES as m}
-            <button
-              type="button"
-              class="mode-seg-btn"
-              aria-pressed={cfg.mode === m.id}
-              onclick={() => selectMode(m.id)}
-            >
-              {m.label}
-            </button>
-          {/each}
+          <div class="seg-track">
+            <div
+              class="pill mode-pill"
+              style={`width: ${100 / MODES.length}%; transform: translateX(${activeModeIdx * 100}%)`}
+              aria-hidden="true"
+            ></div>
+            {#each MODES as m}
+              <button
+                type="button"
+                class="mode-seg-btn"
+                aria-pressed={cfg.mode === m.id}
+                onclick={() => selectMode(m.id)}
+              >
+                {m.label}
+              </button>
+            {/each}
+          </div>
         </div>
       </div>
 
@@ -1370,6 +1416,11 @@
             {t.label}
           </button>
         {/each}
+        <div
+          class="pill tab-pill"
+          style={`width: ${100 / TABS.length}%; transform: translateX(${activeTabIdx * 100}%)`}
+          aria-hidden="true"
+        ></div>
       </div>
     </div>
 
@@ -1383,7 +1434,7 @@
           aria-labelledby="tab-style"
           hidden={activeTab !== 'style' ? true : undefined}
         >
-          <div class="tab-panel-body">
+          <div class="panel tab-panel-body">
             <!-- Preset -->
             <div class="section-group">
               <h2>Preset</h2>
@@ -1399,20 +1450,7 @@
                   }}
                 >
                   <span class="trig-label">{activePreset ?? 'Custom'}</span>
-                  <svg
-                    class="chev"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="m6 9 6 6 6-6" />
-                  </svg>
+                  <span class="chev" aria-hidden="true">▾</span>
                 </button>
 
                 {#if presetMenuOpen}
@@ -1549,20 +1587,7 @@
                     >
                       {fontButtonLabel}
                     </span>
-                    <svg
-                      class="chev"
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="m6 9 6 6 6-6" />
-                    </svg>
+                    <span class="chev" aria-hidden="true">▾</span>
                   </button>
 
                   {#if fontMenuOpen}
@@ -1620,7 +1645,7 @@
           aria-labelledby="tab-layout"
           hidden={activeTab !== 'layout' ? true : undefined}
         >
-          <div class="tab-panel-body">
+          <div class="panel tab-panel-body">
             {#if cfg.mode === 'analog'}
               <div class="section-group">
                 <h2>Dial</h2>
@@ -1640,22 +1665,31 @@
                     </button>
                   {/each}
                 </div>
-                <div class="row">
-                  {#each ['baton', 'blade', 'needle'] as hs}
-                    <button
-                      type="button"
-                      class="btn"
-                      style="flex: 1"
-                      aria-pressed={(cfg.handStyle ?? 'baton') === hs}
-                      onclick={() => {
-                        cfg.handStyle = hs as StudioConfig['handStyle'];
-                        markEdited();
-                      }}
-                    >
-                      {hs[0].toUpperCase() + hs.slice(1)}
-                    </button>
-                  {/each}
-                </div>
+                <label for="analog-hand-select" style="display: block; font-size: 11px; opacity: 0.7; margin-top: 4px">Hands</label>
+                <select
+                  id="analog-hand-select"
+                  class="btn"
+                  style="width: 100%; text-align: left"
+                  aria-label="Analog hand style"
+                  value={selectedOfficialHandSet ? `official:${selectedOfficialHandSet}` : (cfg.handStyle ?? 'baton')}
+                  onchange={(e) => onHandSelect((e.currentTarget as HTMLSelectElement).value)}
+                >
+                  <optgroup label="Procedural">
+                    <option value="baton">Baton</option>
+                    <option value="blade">Blade</option>
+                    <option value="needle">Needle</option>
+                  </optgroup>
+                  <optgroup label="Official P86 (MoYoung)">
+                    {#each OFFICIAL_HAND_SETS as hs}
+                      <option value={`official:${hs.id}`}>{hs.label}</option>
+                    {/each}
+                  </optgroup>
+                </select>
+                {#if selectedOfficialHandSet}
+                  <p style="margin: 0; font-size: 11px; opacity: 0.7">
+                    Official MoYoung P86 hands (custom hand lengths disabled)
+                  </p>
+                {/if}
                 <label class="toggle-row">
                   <span>Second hand</span>
                   <input
@@ -2089,7 +2123,7 @@
           aria-labelledby="tab-image"
           hidden={activeTab !== 'image' ? true : undefined}
         >
-          <div class="tab-panel-body">
+          <div class="panel tab-panel-body">
             <div class="row">
               <label class="btn" style="flex: 1">
                 {cfg.bgImage ? 'Replace background image' : 'Add background image'}
@@ -2212,62 +2246,37 @@
         class={[
           'dock-status',
           activeError && 'is-error',
-          !activeError && (buildDirty || !activeReport) && 'is-idle',
+          !activeError && !isVerified && 'is-idle',
         ]}
         role="status"
         aria-live="polite"
       >
         <span class="dock-status-label">
           {#if building}
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-            </svg>
             <span>Compiling and verifying…</span>
           {:else if activeError}
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 9v4" />
-              <path d="M12 17h.01" />
-              <circle cx="12" cy="12" r="9" />
-            </svg>
             <span>Verification failed</span>
           {:else if buildDirty}
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 8v4" />
-              <path d="M12 16h.01" />
-            </svg>
             <span>Changes not compiled</span>
-          {:else if activeReport && activeSha}
+          {:else if isVerified}
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M20 6 9 17l-5-5" />
             </svg>
-            <span>Verified, safe to flash</span>
+            <span>Verified</span>
           {:else}
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="9" />
-            </svg>
-            <span>Not yet verified</span>
+            <span>Changes not compiled</span>
           {/if}
         </span>
 
         <button
           type="button"
-          class="dock-link dock-log-toggle"
+          class="dock-log-toggle"
           aria-expanded={logOpen}
           aria-controls="dock-log"
           onclick={() => (logOpen = !logOpen)}
         >
           <span>{logOpen ? 'Hide log' : 'Show log'}</span>
-          <svg
-            class="dock-log-chev"
-            width="12"
-            height="12"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <path d="M7 10l5 5 5-5z" />
-          </svg>
+          <span class="dock-log-chev" aria-hidden="true">▾</span>
         </button>
       </div>
 
@@ -2275,65 +2284,47 @@
         <p class="dock-notice" role="status">{notice}</p>
       {/if}
 
-      <div class="grid-2 dock-primary-row">
-        <button type="button" class="btn btn-flash" disabled={building} onclick={runBuild}>
-          {building ? 'Compiling…' : 'Compile and verify'}
-        </button>
+      <button
+        type="button"
+        class={['btn btn-installer', canDownload && 'btn-primary']}
+        disabled={!canDownload}
+        onclick={downloadFlasher}
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" x2="12" y1="15" y2="3" />
+        </svg>
+        <span>Download installer (.pyw)</span>
+      </button>
 
-        <button
-          type="button"
-          class="btn btn-flasher"
-          disabled={building || flashing}
-          onclick={handleFlash}
-        >
-          {flashing ? `Flashing ${flashPct}%…` : 'Flash to P86'}
-        </button>
-      </div>
+      <button
+        type="button"
+        class={['btn btn-compile', !canDownload && 'btn-primary']}
+        disabled={building}
+        onclick={runBuild}
+      >
+        {building ? 'Compiling…' : 'Compile and verify'}
+      </button>
 
-      <div class="dock-links">
-        <button
-          type="button"
-          class="dock-link"
-          disabled={flashing}
-          onclick={onSaveProject}
-        >
-          Save project
-        </button>
+      <div class="dock-footer">
+        <span class="dock-req">Needs Python 3.10+</span>
+        <div class="dock-links">
+          <label class="dock-link" tabindex="0">
+            Verify a .bin
+            <input type="file" accept=".bin" onchange={onBinInspect} class="hidden" />
+          </label>
 
-        <label class="dock-link">
-          Load project
-          <input type="file" accept=".json,application/json" onchange={onLoadProject} class="hidden" />
-        </label>
-
-        <label class="dock-link">
-          Verify existing .bin
-          <input type="file" accept=".bin" onchange={onBinInspect} class="hidden" />
-        </label>
-
-        <button
-          type="button"
-          class="dock-link"
-          disabled={building || flashing}
-          onclick={downloadBin}
-        >
-          Download .bin
-        </button>
-
-        <button
-          type="button"
-          class="dock-link"
-          disabled={building || flashing}
-          onclick={downloadFlasher}
-        >
-          Get flasher (Python 3.10+)
-        </button>
-      </div>
-
-      {#if flashing}
-        <div class="ble-progress">
-          <div class="ble-progress-bar" style="width: {flashPct}%"></div>
+          <button
+            type="button"
+            class="dock-link"
+            disabled={!canDownload}
+            onclick={downloadBin}
+          >
+            Download .bin
+          </button>
         </div>
-      {/if}
+      </div>
 
       {#if logOpen}
         <div id="dock-log" class="ble-log">
@@ -2350,9 +2341,6 @@
           {:else}
             <div>No verified binary yet.</div>
           {/if}
-          {#each bleLogs as line}
-            <div>{line}</div>
-          {/each}
         </div>
       {/if}
     </div>
