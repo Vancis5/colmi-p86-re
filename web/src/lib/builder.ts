@@ -13,6 +13,16 @@ export type FaceMode = 'digital' | 'weekday' | 'telemetry' | 'analog' | 'animate
 export type HandStyle = 'baton' | 'blade' | 'needle';
 export type BatteryStyle = 'none' | 'pill' | 'bar';
 
+export interface CustomHandLayer {
+  handId: number;
+  img: HTMLImageElement;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  pivot: [number, number];
+}
+
 export interface TwoToneConfig {
   bgColor: string;
   bgImage: HTMLImageElement | null;
@@ -59,6 +69,7 @@ export interface StudioConfig extends TwoToneConfig {
   batteryW?: number;
   batteryH?: number;
   handStyle?: HandStyle;
+  customHands?: CustomHandLayer[] | null;
   dialStyle: 'typography' | 'ticks' | 'minimal' | 'none';
   dialColor: string;
   dialOffsetX?: number;
@@ -620,6 +631,7 @@ export function renderMockFrame(
   layout?: DigitLayout,
   animFrameIdx = 0,
   sec = 35,
+  weekdayIdx = 3,
 ) {
   const ctx = canvas.getContext('2d')!;
   drawBackground(ctx, cfg, SCREEN_W, SCREEN_H);
@@ -631,17 +643,30 @@ export function renderMockFrame(
     const mm = parseInt(timeStr.slice(2), 10);
     const cx = SCREEN_W / 2;
     const cy = SCREEN_H / 2;
-    const style = sc.handStyle ?? 'baton';
-    const drawHand = (deg: number, len: number, thick: number, color: string) => {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate((deg * Math.PI) / 180);
-      drawHandShape(ctx, len, thick, color, style);
-      ctx.restore();
-    };
-    drawHand(hh * 30 + mm * 0.5, sc.hourHandLen ?? 108, sc.hourHandWidth ?? 12, sc.hourHandColor);
-    drawHand(mm * 6, sc.minHandLen ?? 152, sc.minHandWidth ?? 8, sc.minHandColor);
-    if (sc.showSecHand) drawHand((sec % 60) * 6, sc.secHandLen ?? 166, sc.secHandWidth ?? 4, sc.secHandColor);
+    const angles = [hh * 30 + mm * 0.5, mm * 6, (sec % 60) * 6];
+    if (sc.customHands?.length) {
+      for (const ch of sc.customHands) {
+        if (ch.handId === 2 && !sc.showSecHand) continue;
+        const [px, py] = ch.pivot;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(((angles[ch.handId] ?? 0) * Math.PI) / 180);
+        ctx.drawImage(ch.img, ch.x - px, ch.y - py, ch.w, ch.h);
+        ctx.restore();
+      }
+    } else {
+      const style = sc.handStyle ?? 'baton';
+      const drawHand = (deg: number, len: number, thick: number, color: string) => {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate((deg * Math.PI) / 180);
+        drawHandShape(ctx, len, thick, color, style);
+        ctx.restore();
+      };
+      drawHand(angles[0], sc.hourHandLen ?? 108, sc.hourHandWidth ?? 12, sc.hourHandColor);
+      drawHand(angles[1], sc.minHandLen ?? 152, sc.minHandWidth ?? 8, sc.minHandColor);
+      if (sc.showSecHand) drawHand(angles[2], sc.secHandLen ?? 166, sc.secHandWidth ?? 4, sc.secHandColor);
+    }
     ctx.fillStyle = sc.centerDotColor || (sc.showSecHand ? sc.secHandColor : sc.hourHandColor);
     ctx.beginPath();
     ctx.arc(cx, cy, sc.centerDotSize ?? 7, 0, Math.PI * 2);
@@ -670,7 +695,7 @@ export function renderMockFrame(
     const w = Math.min(SCREEN_W, sc.weekdayFull ? Math.max(180, Math.round(sc.weekdaySize * 7.5)) : Math.max(96, Math.round(sc.weekdaySize * 4)));
     const h = Math.max(24, Math.round(sc.weekdaySize * 1.35));
     const wx = Math.max(0, Math.min(SCREEN_W - w, Math.round((SCREEN_W - w) / 2) + (sc.weekdayX ?? 0)));
-    ctx.fillText(sc.weekdayFull ? DAYS_FULL[3] : DAYS_SHORT[3], wx + w / 2, sc.weekdayY + h / 2);
+    ctx.fillText(sc.weekdayFull ? DAYS_FULL[weekdayIdx] : DAYS_SHORT[weekdayIdx], wx + w / 2, sc.weekdayY + h / 2);
   }
 
   const resolved = layout ?? computeDigitLayout(cfg);
@@ -724,17 +749,29 @@ export async function buildFace(cfg: StudioConfig): Promise<BuildOutput> {
     const mW = cfg.minHandWidth ?? 8;
     const sLen = cfg.secHandLen ?? 166;
     const sW = cfg.secHandWidth ?? 4;
-    const hStyle = cfg.handStyle ?? 'baton';
-    const hSp = renderHandSprite(hLen, hW, cfg.hourHandColor, hStyle);
-    const mSp = renderHandSprite(mLen, mW, cfg.minHandColor, hStyle);
-    const hId = sprites.length; sprites.push(hSp);
-    const mId = sprites.length; sprites.push(mSp);
-    widgets.push({ type: 0x0a, handId: 0, x: Math.round(cx - hSp.w / 2), y: cy - hLen, sprite: hId, pivot: [cx, cy] });
-    widgets.push({ type: 0x0a, handId: 1, x: Math.round(cx - mSp.w / 2), y: cy - mLen, sprite: mId, pivot: [cx, cy] });
-    if (cfg.showSecHand) {
-      const sSp = renderHandSprite(sLen, sW, cfg.secHandColor, hStyle);
-      const sId = sprites.length; sprites.push(sSp);
-      widgets.push({ type: 0x0a, handId: 2, x: Math.round(cx - sSp.w / 2), y: cy - sLen, sprite: sId, pivot: [cx, cy] });
+    if (cfg.customHands?.length) {
+      for (const ch of cfg.customHands) {
+        if (ch.handId === 2 && !cfg.showSecHand) continue;
+        const [c, ctx] = makeCanvas(ch.w, ch.h);
+        ctx.clearRect(0, 0, ch.w, ch.h);
+        ctx.drawImage(ch.img, 0, 0, ch.w, ch.h);
+        const sid = sprites.length;
+        sprites.push(imageDataToRaw(ctx.getImageData(0, 0, ch.w, ch.h)));
+        widgets.push({ type: 0x0a, handId: ch.handId, x: ch.x, y: ch.y, sprite: sid, pivot: ch.pivot });
+      }
+    } else {
+      const hStyle = cfg.handStyle ?? 'baton';
+      const hSp = renderHandSprite(hLen, hW, cfg.hourHandColor, hStyle);
+      const mSp = renderHandSprite(mLen, mW, cfg.minHandColor, hStyle);
+      const hId = sprites.length; sprites.push(hSp);
+      const mId = sprites.length; sprites.push(mSp);
+      widgets.push({ type: 0x0a, handId: 0, x: Math.round(cx - hSp.w / 2), y: cy - hLen, sprite: hId, pivot: [cx, cy] });
+      widgets.push({ type: 0x0a, handId: 1, x: Math.round(cx - mSp.w / 2), y: cy - mLen, sprite: mId, pivot: [cx, cy] });
+      if (cfg.showSecHand) {
+        const sSp = renderHandSprite(sLen, sW, cfg.secHandColor, hStyle);
+        const sId = sprites.length; sprites.push(sSp);
+        widgets.push({ type: 0x0a, handId: 2, x: Math.round(cx - sSp.w / 2), y: cy - sLen, sprite: sId, pivot: [cx, cy] });
+      }
     }
     const pinSp = renderCenterPin(cfg.centerDotColor || (cfg.showSecHand ? cfg.secHandColor : cfg.hourHandColor), cfg.centerDotSize ?? 7);
     const pinId = sprites.length; sprites.push(pinSp);

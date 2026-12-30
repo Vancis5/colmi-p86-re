@@ -441,6 +441,26 @@
 
   let logOpen = $state(false);
   let notice = $state<string | null>(null);
+  let replaceDialog = $state<HTMLDialogElement | undefined>(undefined);
+  let pendingProjectName = $state('');
+  let replaceResolve: ((ok: boolean) => void) | null = null;
+
+  function confirmReplaceProject(name: string): Promise<boolean> {
+    if (!replaceDialog) return Promise.resolve(false);
+    pendingProjectName = name;
+    return new Promise((resolve) => {
+      replaceResolve = resolve;
+      replaceDialog!.showModal();
+    });
+  }
+
+  function onReplaceDialogClose() {
+    if (!replaceDialog) return;
+    const confirmed = replaceDialog.returnValue === 'replace';
+    replaceDialog.returnValue = '';
+    replaceResolve?.(confirmed);
+    replaceResolve = null;
+  }
 
   let activeBin = $derived(inspectResult ? inspectResult.bin : buildResult?.bin ?? null);
   let activeReport = $derived(inspectResult ? inspectResult.report : buildResult?.report ?? null);
@@ -1032,7 +1052,7 @@
         }
       }
 
-      if (!window.confirm('Replace the current design with this project file?')) {
+      if (!(await confirmReplaceProject(file.name))) {
         return;
       }
 
@@ -1114,11 +1134,18 @@
   // Interactive dot grid on the watch stage
   let dotX = 0;
   let dotY = 0;
+  let dotCursorX = 0;
+  let dotCursorY = 0;
+  let dotCursorInit = false;
   let dotK = 0;
+  let dotPower = 0;
   let dotTarget = 0;
   let dotRaf = 0;
+  let dotOffsets = new Float32Array(0);
+  let dotCols = 0;
+  let dotRows = 0;
 
-  function drawDots() {
+  function drawDots(now = performance.now()) {
     dotRaf = 0;
     const c = dotsEl;
     if (!c) return;
@@ -1132,10 +1159,28 @@
     }
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     dotK = still ? dotTarget : dotK + (dotTarget - dotK) * 0.12;
+    let keepGoing = false;
     if (Math.abs(dotTarget - dotK) < 0.01) {
       dotK = dotTarget;
     } else {
-      kickDots();
+      keepGoing = true;
+    }
+    if (still) {
+      dotPower = 0;
+      dotOffsets.fill(0);
+    } else {
+      dotCursorX += (dotX - dotCursorX) * 0.85;
+      dotCursorY += (dotY - dotCursorY) * 0.85;
+      dotPower += ((dotTarget ? 1 : 0) - dotPower) * 0.06;
+      if (!dotTarget && dotPower < 0.001) dotPower = 0;
+      if (dotTarget || dotPower > 0) keepGoing = true;
+    }
+    const cols = w > 14 ? Math.ceil((w - 14) / 28) : 0;
+    const rows = h > 14 ? Math.ceil((h - 14) / 28) : 0;
+    if (cols !== dotCols || rows !== dotRows) {
+      dotCols = cols;
+      dotRows = rows;
+      dotOffsets = new Float32Array(cols * rows * 2);
     }
     const g = c.getContext('2d');
     if (!g) return;
@@ -1144,16 +1189,46 @@
     g.globalAlpha = 0.24;
     const R = 250;
     const S = 1.6;
+    const time = now * 0.001;
+    let moving = false;
+    let i = 0;
     for (let y = 14; y < h; y += 28) {
       for (let x = 14; x < w; x += 28) {
+        let ox = 0;
+        let oy = 0;
+        if (!still) {
+          const dx = x - dotCursorX;
+          const dy = y - dotCursorY;
+          const dist = Math.hypot(dx, dy);
+          let f = Math.max(0, 1 - dist / 180);
+          f = f * f * (3 - 2 * f);
+          f = f * dotPower;
+          const ux = dist > 0 ? dx / dist : 0;
+          const uy = dist > 0 ? dy / dist : 0;
+          const wave = Math.sin(dist * 0.065 - time * 4.5);
+          const targetX = (ux * wave * 9 - uy * 18) * f;
+          const targetY = (uy * wave * 9 + ux * 18) * f;
+          ox = dotOffsets[i] + (targetX - dotOffsets[i]) * 0.14;
+          oy = dotOffsets[i + 1] + (targetY - dotOffsets[i + 1]) * 0.14;
+          if (!dotTarget && dotPower === 0 && Math.abs(ox) < 0.01 && Math.abs(oy) < 0.01) {
+            ox = 0;
+            oy = 0;
+          } else if (Math.abs(ox) >= 0.01 || Math.abs(oy) >= 0.01) {
+            moving = true;
+          }
+          dotOffsets[i] = ox;
+          dotOffsets[i + 1] = oy;
+        }
+        i += 2;
         let t = Math.max(0, 1 - Math.hypot(x - dotX, y - dotY) / R);
         t = t * t * (3 - 2 * t) * dotK;
         g.fillStyle = `rgb(${Math.round(90 + 78 * t)},${Math.round(106 + 78 * t)},${Math.round(130 + 84 * t)})`;
         g.beginPath();
-        g.arc(x, y, 1.9 * (1 + S * t), 0, Math.PI * 2);
+        g.arc(x + ox, y + oy, 1.9 * (1 + S * t), 0, Math.PI * 2);
         g.fill();
       }
     }
+    if (keepGoing || moving) kickDots();
   }
 
   function kickDots() {
@@ -1165,6 +1240,11 @@
     const r = el.getBoundingClientRect();
     dotX = e.clientX - r.left;
     dotY = e.clientY - r.top;
+    if (!dotCursorInit) {
+      dotCursorX = dotX;
+      dotCursorY = dotY;
+      dotCursorInit = true;
+    }
     dotTarget = 1;
     kickDots();
   }
@@ -2356,4 +2436,21 @@
       {/if}
     </div>
   </aside>
+
+  <dialog
+    bind:this={replaceDialog}
+    class="confirm-dialog"
+    aria-labelledby="replace-dialog-title"
+    aria-describedby="replace-dialog-desc"
+    onclose={onReplaceDialogClose}
+  >
+    <h1 id="replace-dialog-title" class="confirm-dialog-title">Replace current design?</h1>
+    <p id="replace-dialog-desc" class="confirm-dialog-desc">
+      Loading <strong class="confirm-dialog-file">{pendingProjectName}</strong> will overwrite your current watch face.
+    </p>
+    <form method="dialog" class="confirm-dialog-actions">
+      <button type="submit" value="cancel" class="btn" autofocus>Cancel</button>
+      <button type="submit" value="replace" class="btn btn-primary">Replace</button>
+    </form>
+  </dialog>
 </main>

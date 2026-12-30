@@ -4,7 +4,7 @@ import type { FaceMode, HandStyle, StudioConfig } from './builder.ts';
 export const PROJECT_VERSION = 1;
 export const MAX_ANIM_FRAMES = 12;
 
-export type SerializableStudioConfig = Omit<StudioConfig, 'bgImage' | 'animFrames'>;
+export type SerializableStudioConfig = Omit<StudioConfig, 'bgImage' | 'animFrames' | 'customHands'>;
 
 export interface CustomFontAsset {
   label: string;
@@ -78,7 +78,7 @@ export function serializeProject(
     savedAt?: string;
   },
 ): P86ProjectFile {
-  const { bgImage: _bg, animFrames: _af, ...rest } = cfg;
+  const { bgImage: _bg, animFrames: _af, customHands: _ch, ...rest } = cfg;
   return {
     version: PROJECT_VERSION,
     savedAt: opts.savedAt ?? new Date().toISOString(),
