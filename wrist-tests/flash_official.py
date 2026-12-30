@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Pinned single-file official P86 (0x74, slot 7) flasher for archive/cdn_samples/tpl7_id1412.bin.
+"""Pinned official P86 (0x74, slot 7) flasher.
 
-Rejects every file whose SHA-256 does not match PINNED_SHA256.
+Rejects every file whose SHA-256 is not in PINNED_FACES.
 Reuses tools/verify_face.py and tools/p86_store.py without editing them.
 Writes only to FEE2 and FEE6, listens only on FEE3, never touches 0xAE00.
 No auto-retry. Never commits if CRC mismatches.
@@ -24,7 +24,10 @@ sys.path.insert(0, str(ROOT / "tools"))
 import verify_face  # noqa: E402
 import p86_store    # noqa: E402
 
-PINNED_SHA256 = "a12bcc72c250d81eb75c77b96e8faa08632f9d858d4190b27f979839ec3941cb"
+PINNED_FACES = {
+    "a12bcc72c250d81eb75c77b96e8faa08632f9d858d4190b27f979839ec3941cb": "official_tpl7_id1412",
+    "e0853cbfac544ebb799f8bddb157b4dc8d54883d9b6db5e842eda977175052b6": "official_t1_id34155",
+}
 EXPECTED_SW_REV = "MOY-8H92-2.0.2"
 SW_REV_UUID = "00002a28-0000-1000-8000-00805f9b34fb"
 MIN_MTU = p86_store.PACKET + 3  # 247
@@ -41,8 +44,8 @@ def check_file(path: Path) -> tuple[bytes, dict]:
         raise SystemExit(f"ABORT: file not found: {path}")
     data = path.read_bytes()
     sha = hashlib.sha256(data).hexdigest()
-    if sha != PINNED_SHA256:
-        raise SystemExit(f"ABORT: SHA-256 mismatch ({sha} != pinned {PINNED_SHA256}). Only tpl7_id1412.bin is allowed.")
+    if sha not in PINNED_FACES:
+        raise SystemExit(f"ABORT: SHA-256 mismatch ({sha} not in pinned allowlist).")
     if sha in p86_store.BLOCKED:
         raise SystemExit(f"ABORT: {sha} is on p86_store.BLOCKED!")
     info = verify_face.simulate_watch(data)
@@ -164,10 +167,11 @@ def main() -> None:
         print("DRY RUN OK. Nothing sent to watch.")
         return
 
+    mode = PINNED_FACES[info["sha256"]]
     try:
         live_info = asyncio.run(live_upload_verified(data))
         log_result({
-            "mode": "official_tpl7_id1412",
+            "mode": mode,
             "file": str(args.face),
             "action": "live-flash",
             "size": info["size"],
@@ -178,10 +182,10 @@ def main() -> None:
             "live": live_info,
             "outcome": "FLASHED_SLOT7_ACTIVE_AWAITING_USER_CHECK",
         })
-        print("DONE: tpl7_id1412.bin flashed and watch confirmed slot 7 active.")
+        print(f"DONE: {args.face.name} flashed and watch confirmed slot 7 active.")
     except Exception as exc:
         log_result({
-            "mode": "official_tpl7_id1412",
+            "mode": mode,
             "file": str(args.face),
             "action": "live-flash",
             "size": info["size"],

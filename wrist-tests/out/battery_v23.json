@@ -1,0 +1,18 @@
+{
+  "ver": "0x0023",
+  "size": 117360,
+  "sha256": "373c72e05ede74cf50fc61b791b5772b97942cf8923f21cd09edd248470da047",
+  "bg_off": 432,
+  "prev_off": 84916,
+  "u32": 84484,
+  "elem_len": 166,
+  "groups": 2,
+  "sprites": 40,
+  "widgets": [
+    "0x02",
+    "0x04",
+    "0x12(unk=6,11)",
+    "0x15(align=2)",
+    "0x23"
+  ]
+}

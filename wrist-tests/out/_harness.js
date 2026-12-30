@@ -1288,7 +1288,7 @@ async function buildFace(cfg) {
   return { bin, sha256, report };
 }
 
-// wrist-tests/entry.ts
+// archive/entry_hand.ts
 function defaultConfig(mode) {
   const cfg = {
     mode,
@@ -1397,6 +1397,8 @@ async function main() {
       fontLoaded = false;
     }
     const cfg = defaultConfig(mode);
+    const hand = new URLSearchParams(location.search).get("hand");
+    if (hand === "blade" || hand === "needle" || hand === "baton") cfg.handStyle = hand;
     const out = await buildFace(cfg);
     const report = simulateWatch(out.bin);
     const canvas = document.createElement("canvas");
