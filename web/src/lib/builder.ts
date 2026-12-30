@@ -204,88 +204,114 @@ function applyShadow(ctx: CanvasRenderingContext2D, cfg: Partial<TwoToneConfig &
   ctx.shadowOffsetY = Math.round(1 + t * 4);
 }
 
+let bgCacheCanvas: HTMLCanvasElement | null = null;
+let bgCacheImg: HTMLImageElement | null = null;
+let bgCacheKey = '';
+
 export function drawBackground(ctx: CanvasRenderingContext2D, cfg: TwoToneConfig & Partial<StudioConfig>, w: number, h: number) {
   ctx.fillStyle = cfg.bgColor;
   ctx.fillRect(0, 0, w, h);
   if (cfg.bgImage) {
     const img = cfg.bgImage;
-    const { dw, dh, ox, oy } = clampBgOffsets(
-      img.naturalWidth,
-      img.naturalHeight,
-      w,
-      h,
-      cfg.bgZoom ?? 1,
-      cfg.bgOffsetX ?? 0,
-      cfg.bgOffsetY ?? 0,
-    );
-    const exp = cfg.bgExposure ?? 100;
-    const con = cfg.bgContrast ?? 0; // -100..+100 Lightroom-style S-curve
-    const sat = cfg.bgSaturation ?? 100;
-    const blur = cfg.bgBlur ?? 0;
-    const hasFilter = exp !== 100 || sat !== 100 || blur > 0;
-    ctx.save();
-    if (hasFilter) {
-      ctx.filter = `brightness(${exp}%) saturate(${sat}%) blur(${blur}px)`;
-    }
-    ctx.drawImage(img, (w - dw) / 2 + ox, (h - dh) / 2 + oy, dw, dh);
-    ctx.restore();
+    const key = [
+      w, h, cfg.bgColor,
+      cfg.bgZoom ?? 1, cfg.bgOffsetX ?? 0, cfg.bgOffsetY ?? 0,
+      cfg.bgExposure ?? 100, cfg.bgContrast ?? 0, cfg.bgSaturation ?? 100,
+      cfg.bgBlur ?? 0, cfg.bgVignette ?? 0,
+      cfg.bgFadeTop ? 1 : 0, cfg.bgFadeBottom ? 1 : 0,
+      cfg.bgFadeLeft ? 1 : 0, cfg.bgFadeRight ? 1 : 0,
+      cfg.bgFadeIntensity ?? 0, cfg.bgFadeLength ?? 35,
+    ].join('|');
 
-    // Per-channel photographic S-curve contrast (smooth endpoint roll-off + natural saturation boost)
-    if (con !== 0) {
-      const lut = buildContrastLut(con);
-      const imgData = ctx.getImageData(0, 0, w, h);
-      const d = imgData.data;
-      for (let i = 0; i < d.length; i += 4) {
-        d[i] = lut[d[i]];
-        d[i + 1] = lut[d[i + 1]];
-        d[i + 2] = lut[d[i + 2]];
+    if (bgCacheCanvas && bgCacheImg === img && bgCacheKey === key) {
+      ctx.drawImage(bgCacheCanvas, 0, 0);
+    } else {
+      const [c, bctx] = makeCanvas(w, h);
+      bctx.fillStyle = cfg.bgColor;
+      bctx.fillRect(0, 0, w, h);
+      const { dw, dh, ox, oy } = clampBgOffsets(
+        img.naturalWidth,
+        img.naturalHeight,
+        w,
+        h,
+        cfg.bgZoom ?? 1,
+        cfg.bgOffsetX ?? 0,
+        cfg.bgOffsetY ?? 0,
+      );
+      const exp = cfg.bgExposure ?? 100;
+      const con = cfg.bgContrast ?? 0; // -100..+100 Lightroom-style S-curve
+      const sat = cfg.bgSaturation ?? 100;
+      const blur = cfg.bgBlur ?? 0;
+      const hasFilter = exp !== 100 || sat !== 100 || blur > 0;
+      bctx.save();
+      if (hasFilter) {
+        bctx.filter = `brightness(${exp}%) saturate(${sat}%) blur(${blur}px)`;
       }
-      ctx.putImageData(imgData, 0, 0);
-    }
+      bctx.drawImage(img, (w - dw) / 2 + ox, (h - dh) / 2 + oy, dw, dh);
+      bctx.restore();
 
-    // Lightroom-style exposure-drop vignette via multiplicative darkening (preserves image hue & chroma)
-    const vig = Math.max(0, Math.min(100, cfg.bgVignette ?? 0));
-    if (vig > 0) {
-      const strength = (vig / 100) * 0.88;
-      const stop = (t: number) => {
-        const v = Math.round(255 * Math.pow(1 - strength * t, 1.35));
-        return `rgb(${v},${v},${v})`;
-      };
-      ctx.save();
-      ctx.globalCompositeOperation = 'multiply';
-      // Elliptical gradient matched to the watch aspect ratio
-      ctx.translate(w / 2, h / 2);
-      ctx.scale(1, h / w);
-      const r = w * 0.72;
-      const grad = ctx.createRadialGradient(0, 0, r * 0.25, 0, 0, r);
-      grad.addColorStop(0.0, 'rgb(255,255,255)');
-      grad.addColorStop(0.45, stop(0.18));
-      grad.addColorStop(0.76, stop(0.58));
-      grad.addColorStop(1.0, stop(1.0));
-      ctx.fillStyle = grad;
-      ctx.fillRect(-w / 2, -w / 2, w, w);
-      ctx.restore();
-    }
+      // Per-channel photographic S-curve contrast (smooth endpoint roll-off + natural saturation boost)
+      if (con !== 0) {
+        const lut = buildContrastLut(con);
+        const imgData = bctx.getImageData(0, 0, w, h);
+        const d = imgData.data;
+        for (let i = 0; i < d.length; i += 4) {
+          d[i] = lut[d[i]];
+          d[i + 1] = lut[d[i + 1]];
+          d[i + 2] = lut[d[i + 2]];
+        }
+        bctx.putImageData(imgData, 0, 0);
+      }
 
-    // Directional edge shadow linear gradients to frame background photos
-    const fadeAmt = Math.max(0, Math.min(100, cfg.bgFadeIntensity ?? 0));
-    if (fadeAmt > 0 && (cfg.bgFadeTop || cfg.bgFadeBottom || cfg.bgFadeLeft || cfg.bgFadeRight)) {
-      const a = (fadeAmt / 100) * 0.92;
-      const frac = Math.max(0.05, Math.min(1, (cfg.bgFadeLength ?? 35) / 100));
-      const drawEdge = (x0: number, y0: number, x1: number, y1: number) => {
-        const g = ctx.createLinearGradient(x0, y0, x1, y1);
-        g.addColorStop(0, `rgba(0,0,0,${a.toFixed(3)})`);
-        g.addColorStop(0.5, `rgba(0,0,0,${(a * 0.35).toFixed(3)})`);
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, w, h);
-      };
-      ctx.save();
-      if (cfg.bgFadeTop) drawEdge(0, 0, 0, h * frac);
-      if (cfg.bgFadeBottom) drawEdge(0, h, 0, h * (1 - frac));
-      if (cfg.bgFadeLeft) drawEdge(0, 0, w * frac, 0);
-      if (cfg.bgFadeRight) drawEdge(w, 0, w * (1 - frac), 0);
-      ctx.restore();
+      // Lightroom-style exposure-drop vignette via multiplicative darkening (preserves image hue & chroma)
+      const vig = Math.max(0, Math.min(100, cfg.bgVignette ?? 0));
+      if (vig > 0) {
+        const strength = (vig / 100) * 0.88;
+        const stop = (t: number) => {
+          const v = Math.round(255 * Math.pow(1 - strength * t, 1.35));
+          return `rgb(${v},${v},${v})`;
+        };
+        bctx.save();
+        bctx.globalCompositeOperation = 'multiply';
+        // Elliptical gradient matched to the watch aspect ratio
+        bctx.translate(w / 2, h / 2);
+        bctx.scale(1, h / w);
+        const r = w * 0.72;
+        const grad = bctx.createRadialGradient(0, 0, r * 0.25, 0, 0, r);
+        grad.addColorStop(0.0, 'rgb(255,255,255)');
+        grad.addColorStop(0.45, stop(0.18));
+        grad.addColorStop(0.76, stop(0.58));
+        grad.addColorStop(1.0, stop(1.0));
+        bctx.fillStyle = grad;
+        bctx.fillRect(-w / 2, -w / 2, w, w);
+        bctx.restore();
+      }
+
+      // Directional edge shadow linear gradients to frame background photos
+      const fadeAmt = Math.max(0, Math.min(100, cfg.bgFadeIntensity ?? 0));
+      if (fadeAmt > 0 && (cfg.bgFadeTop || cfg.bgFadeBottom || cfg.bgFadeLeft || cfg.bgFadeRight)) {
+        const a = (fadeAmt / 100) * 0.92;
+        const frac = Math.max(0.05, Math.min(1, (cfg.bgFadeLength ?? 35) / 100));
+        const drawEdge = (x0: number, y0: number, x1: number, y1: number) => {
+          const g = bctx.createLinearGradient(x0, y0, x1, y1);
+          g.addColorStop(0, `rgba(0,0,0,${a.toFixed(3)})`);
+          g.addColorStop(0.5, `rgba(0,0,0,${(a * 0.35).toFixed(3)})`);
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          bctx.fillStyle = g;
+          bctx.fillRect(0, 0, w, h);
+        };
+        bctx.save();
+        if (cfg.bgFadeTop) drawEdge(0, 0, 0, h * frac);
+        if (cfg.bgFadeBottom) drawEdge(0, h, 0, h * (1 - frac));
+        if (cfg.bgFadeLeft) drawEdge(0, 0, w * frac, 0);
+        if (cfg.bgFadeRight) drawEdge(w, 0, w * (1 - frac), 0);
+        bctx.restore();
+      }
+
+      bgCacheCanvas = c;
+      bgCacheImg = img;
+      bgCacheKey = key;
+      ctx.drawImage(c, 0, 0);
     }
   }
   if (cfg.mode === 'analog') {
@@ -494,20 +520,55 @@ function measureCanvasDigit(ctx: CanvasRenderingContext2D, cfg: TwoToneConfig, s
   };
 }
 
+let measureCtxCache: CanvasRenderingContext2D | null = null;
+let digitLayoutCacheKey = '';
+let digitLayoutCacheVal: DigitLayout | null = null;
+
 function computeDigitLayout(cfg: TwoToneConfig): DigitLayout {
-  const [, ctx] = makeCanvas(1, 1);
-  return fitDigitLayout(cfg, (size, ch) => measureCanvasDigit(ctx, cfg, size, ch));
+  const fontsReady = typeof document !== 'undefined' ? document.fonts?.status ?? '' : '';
+  const key = [
+    cfg.fontFamily, cfg.fontWeight, cfg.fontSize,
+    cfg.digitW, cfg.digitH, cfg.digitGap, cfg.colonGap ?? '',
+    cfg.hourY, cfg.minY, cfg.clockLayout ?? 'stacked', fontsReady,
+  ].join('|');
+  if (digitLayoutCacheVal && digitLayoutCacheKey === key) return digitLayoutCacheVal;
+  if (!measureCtxCache) {
+    [, measureCtxCache] = makeCanvas(1, 1);
+  }
+  const ctx = measureCtxCache;
+  const layout = fitDigitLayout(cfg, (size, ch) => measureCanvasDigit(ctx, cfg, size, ch));
+  digitLayoutCacheKey = key;
+  digitLayoutCacheVal = layout;
+  return layout;
 }
 
-function renderDigitCanvas(digit: string, color: string, cfg: TwoToneConfig, layout: DigitLayout): HTMLCanvasElement {
-  const [c, ctx] = makeCanvas(layout.cellW, layout.cellH);
+let digitScratchCanvas: HTMLCanvasElement | null = null;
+let digitScratchCtx: CanvasRenderingContext2D | null = null;
+
+function renderDigitCanvas(digit: string, color: string, cfg: TwoToneConfig, layout: DigitLayout, reuseScratch = false): HTMLCanvasElement {
+  let c: HTMLCanvasElement;
+  let ctx: CanvasRenderingContext2D;
+  if (reuseScratch) {
+    if (!digitScratchCanvas) {
+      [digitScratchCanvas, digitScratchCtx] = makeCanvas(layout.cellW, layout.cellH);
+    } else if (digitScratchCanvas.width !== layout.cellW || digitScratchCanvas.height !== layout.cellH) {
+      digitScratchCanvas.width = layout.cellW;
+      digitScratchCanvas.height = layout.cellH;
+    }
+    c = digitScratchCanvas;
+    ctx = digitScratchCtx!;
+  } else {
+    [c, ctx] = makeCanvas(layout.cellW, layout.cellH);
+  }
   ctx.clearRect(0, 0, layout.cellW, layout.cellH);
+  ctx.save();
   applyShadow(ctx, cfg);
   ctx.fillStyle = color;
   const m = measureCanvasDigit(ctx, cfg, layout.fontSize, digit);
   const x = layout.cellW / 2 + (m.left - m.right) / 2;
   const y = (layout.cellH + layout.maxAscent - layout.maxDescent) / 2;
   ctx.fillText(digit, x, y);
+  ctx.restore();
   return c;
 }
 
@@ -809,7 +870,7 @@ export function renderMockFrame(
   const xy = computeClockCoords(cfg, resolved.cellW);
   for (let i = 0; i < 4; i++) {
     const color = i < 2 ? cfg.hourColor : cfg.minColor;
-    const sprite = renderDigitCanvas(timeStr[i], color, cfg, resolved);
+    const sprite = renderDigitCanvas(timeStr[i], color, cfg, resolved, true);
     ctx.drawImage(sprite, xy[i * 2], xy[i * 2 + 1]);
   }
 

@@ -172,186 +172,483 @@
     { id: 'animated', label: 'Tap Cycle' },
   ];
 
-  const PRESETS: Record<string, Partial<StudioConfig>> = {
+  const DEFAULT_PRESET = 'Two-Tone Minimal';
+
+  const PRESETS: Record<string, { selectedFont: string; config: Partial<StudioConfig> }> = {
     'Two-Tone Minimal': {
-      mode: 'digital',
-      bgColor: '#000000',
-      hourColor: '#f4f4f5',
-      minColor: '#f59e0b',
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontWeight: 600,
-      fontSize: 136,
-      digitW: 103,
-      digitH: 144,
-      hourY: 58,
-      minY: 246,
-      digitGap: 14,
+      selectedFont: 'Unbounded',
+      config: {
+        mode: 'digital',
+        bgColor: '#110a03',
+        bgZoom: 1,
+        bgOffsetX: 0,
+        bgOffsetY: 0,
+        bgExposure: 100,
+        bgContrast: 0,
+        bgSaturation: 100,
+        bgBlur: 0,
+        bgVignette: 0,
+        bgFadeTop: false,
+        bgFadeBottom: false,
+        bgFadeLeft: false,
+        bgFadeRight: false,
+        bgFadeIntensity: 0,
+        bgFadeLength: 35,
+        textShadow: 0,
+        fontFamily: '"Unbounded", sans-serif',
+        fontWeight: 700,
+        fontSize: 136,
+        hourColor: '#ffe9d6',
+        minColor: '#fcaa1d',
+        colonColor: '#f4f4f5',
+        digitW: 113,
+        digitH: 144,
+        clockLayout: 'stacked',
+        timeX: 0,
+        hourY: 100,
+        minY: 220,
+        digitGap: -9,
+        colonGap: 16,
+        colonSize: 100,
+        colonOffsetX: 0,
+        colonOffsetY: 0,
+        weekdayColor: '#a1a1aa',
+        weekdaySize: 24,
+        weekdayX: 0,
+        weekdayY: 24,
+        weekdayFull: true,
+        statColor: '#4ade80',
+        statSize: 24,
+        statIconSize: 20,
+        statIconGap: 6,
+        stepsX: 110,
+        stepsY: 376,
+        calX: 258,
+        calY: 376,
+        batteryStyle: 'none',
+        batteryX: 0,
+        batteryY: 14,
+        handStyle: 'baton',
+        dialStyle: 'typography',
+        dialColor: '#27272a',
+        dialOffsetX: 0,
+        dialOffsetY: 0,
+        dialFontSize: 112,
+        dialOpacity: 100,
+        hourHandColor: '#f4f4f5',
+        minHandColor: '#f4f4f5',
+        secHandColor: '#f59e0b',
+        centerDotColor: '#f59e0b',
+        hourHandLen: 108,
+        hourHandWidth: 12,
+        minHandLen: 152,
+        minHandWidth: 8,
+        secHandLen: 166,
+        secHandWidth: 4,
+        centerDotSize: 7,
+        showSecHand: true,
+        animAccent: '#f59e0b',
+        animX: 0,
+        animY: 24,
+        animSize: 120,
+      },
     },
     'Pure Mono': {
-      mode: 'digital',
-      bgColor: '#000000',
-      hourColor: '#ffffff',
-      minColor: '#71717a',
-      fontFamily: 'ui-monospace, SFMono-Regular, monospace',
-      fontWeight: 700,
-      fontSize: 130,
-      digitW: 103,
-      digitH: 144,
-      hourY: 58,
-      minY: 246,
-      digitGap: 14,
+      selectedFont: '',
+      config: {
+        mode: 'digital',
+        bgColor: '#0d0d0d',
+        bgZoom: 1,
+        bgOffsetX: 0,
+        bgOffsetY: 0,
+        bgExposure: 100,
+        bgContrast: 0,
+        bgSaturation: 100,
+        bgBlur: 0,
+        bgVignette: 0,
+        bgFadeTop: false,
+        bgFadeBottom: false,
+        bgFadeLeft: false,
+        bgFadeRight: false,
+        bgFadeIntensity: 0,
+        bgFadeLength: 35,
+        textShadow: 0,
+        fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+        fontWeight: 700,
+        fontSize: 130,
+        hourColor: '#ffffff',
+        minColor: '#71717a',
+        colonColor: '#f4f4f5',
+        digitW: 103,
+        digitH: 180,
+        clockLayout: 'stacked',
+        timeX: 3,
+        hourY: 85,
+        minY: 187,
+        digitGap: -28,
+        colonGap: 16,
+        colonSize: 100,
+        colonOffsetX: 0,
+        colonOffsetY: 0,
+        weekdayColor: '#a1a1aa',
+        weekdaySize: 24,
+        weekdayX: 0,
+        weekdayY: 26,
+        weekdayFull: true,
+        statColor: '#4ade80',
+        statSize: 24,
+        statIconSize: 20,
+        statIconGap: 6,
+        stepsX: 110,
+        stepsY: 376,
+        calX: 258,
+        calY: 376,
+        batteryStyle: 'none',
+        batteryX: 0,
+        batteryY: 14,
+        handStyle: 'baton',
+        dialStyle: 'typography',
+        dialColor: '#27272a',
+        dialOffsetX: 0,
+        dialOffsetY: 0,
+        dialFontSize: 112,
+        dialOpacity: 100,
+        hourHandColor: '#f4f4f5',
+        minHandColor: '#f4f4f5',
+        secHandColor: '#f59e0b',
+        centerDotColor: '#f59e0b',
+        hourHandLen: 108,
+        hourHandWidth: 12,
+        minHandLen: 152,
+        minHandWidth: 8,
+        secHandLen: 166,
+        secHandWidth: 4,
+        centerDotSize: 7,
+        showSecHand: true,
+        animAccent: '#f59e0b',
+        animX: 0,
+        animY: 24,
+        animSize: 120,
+      },
     },
     'Warm Editorial': {
-      mode: 'digital',
-      bgColor: '#18181b',
-      hourColor: '#fef3c7',
-      minColor: '#fb7185',
-      fontFamily: 'Georgia, serif',
-      fontWeight: 700,
-      fontSize: 138,
-      digitW: 104,
-      digitH: 144,
-      hourY: 58,
-      minY: 246,
-      digitGap: 12,
+      selectedFont: 'DM Serif Display',
+      config: {
+        mode: 'digital',
+        bgColor: '#18181b',
+        bgZoom: 1,
+        bgOffsetX: 0,
+        bgOffsetY: 0,
+        bgExposure: 100,
+        bgContrast: 0,
+        bgSaturation: 100,
+        bgBlur: 0,
+        bgVignette: 0,
+        bgFadeTop: false,
+        bgFadeBottom: false,
+        bgFadeLeft: false,
+        bgFadeRight: false,
+        bgFadeIntensity: 0,
+        bgFadeLength: 35,
+        textShadow: 0,
+        fontFamily: '"DM Serif Display", sans-serif',
+        fontWeight: 400,
+        fontSize: 160,
+        hourColor: '#fef3c7',
+        minColor: '#fb7185',
+        colonColor: '#f4f4f5',
+        digitW: 112,
+        digitH: 130,
+        clockLayout: 'stacked',
+        timeX: 0,
+        hourY: 97,
+        minY: 228,
+        digitGap: -19,
+        colonGap: 16,
+        colonSize: 100,
+        colonOffsetX: 0,
+        colonOffsetY: 0,
+        weekdayColor: '#a1a1aa',
+        weekdaySize: 24,
+        weekdayX: 0,
+        weekdayY: 24,
+        weekdayFull: true,
+        statColor: '#4ade80',
+        statSize: 24,
+        statIconSize: 20,
+        statIconGap: 6,
+        stepsX: 110,
+        stepsY: 376,
+        calX: 258,
+        calY: 376,
+        batteryStyle: 'none',
+        batteryX: 0,
+        batteryY: 14,
+        handStyle: 'baton',
+        dialStyle: 'typography',
+        dialColor: '#27272a',
+        dialOffsetX: 0,
+        dialOffsetY: 0,
+        dialFontSize: 112,
+        dialOpacity: 100,
+        hourHandColor: '#f4f4f5',
+        minHandColor: '#f4f4f5',
+        secHandColor: '#f59e0b',
+        centerDotColor: '#f59e0b',
+        hourHandLen: 108,
+        hourHandWidth: 12,
+        minHandLen: 152,
+        minHandWidth: 8,
+        secHandLen: 166,
+        secHandWidth: 4,
+        centerDotSize: 7,
+        showSecHand: true,
+        animAccent: '#f59e0b',
+        animX: 0,
+        animY: 24,
+        animSize: 120,
+      },
     },
-    'Typography Analog': {
-      mode: 'analog',
-      bgColor: '#d9bfa0',
-      dialStyle: 'typography',
-      dialColor: '#27272a',
-      hourHandColor: '#18181b',
-      minHandColor: '#18181b',
-      secHandColor: '#dc2626',
-      centerDotColor: '#dc2626',
-      showSecHand: true,
-      fontFamily: 'Georgia, serif',
+    'Bungee': {
+      selectedFont: 'Bungee',
+      config: {
+        mode: 'digital',
+        bgColor: '#1a1309',
+        bgZoom: 1,
+        bgOffsetX: 0,
+        bgOffsetY: 0,
+        bgExposure: 100,
+        bgContrast: 0,
+        bgSaturation: 100,
+        bgBlur: 0,
+        bgVignette: 0,
+        bgFadeTop: false,
+        bgFadeBottom: false,
+        bgFadeLeft: false,
+        bgFadeRight: false,
+        bgFadeIntensity: 0,
+        bgFadeLength: 35,
+        textShadow: 0,
+        fontFamily: '"Bungee", sans-serif',
+        fontWeight: 400,
+        fontSize: 136,
+        hourColor: '#ffe5c7',
+        minColor: '#d1901f',
+        colonColor: '#f4f4f5',
+        digitW: 64,
+        digitH: 160,
+        clockLayout: 'stacked',
+        timeX: 0,
+        hourY: 92,
+        minY: 205,
+        digitGap: -5,
+        colonGap: 16,
+        colonSize: 100,
+        colonOffsetX: 0,
+        colonOffsetY: 0,
+        weekdayColor: '#a1a1aa',
+        weekdaySize: 24,
+        weekdayX: 0,
+        weekdayY: 24,
+        weekdayFull: true,
+        statColor: '#4ade80',
+        statSize: 24,
+        statIconSize: 20,
+        statIconGap: 6,
+        stepsX: 110,
+        stepsY: 376,
+        calX: 258,
+        calY: 376,
+        batteryStyle: 'none',
+        batteryX: 0,
+        batteryY: 14,
+        handStyle: 'baton',
+        dialStyle: 'typography',
+        dialColor: '#27272a',
+        dialOffsetX: 0,
+        dialOffsetY: 0,
+        dialFontSize: 112,
+        dialOpacity: 100,
+        hourHandColor: '#f4f4f5',
+        minHandColor: '#f4f4f5',
+        secHandColor: '#f59e0b',
+        centerDotColor: '#f59e0b',
+        hourHandLen: 108,
+        hourHandWidth: 12,
+        minHandLen: 152,
+        minHandWidth: 8,
+        secHandLen: 166,
+        secHandWidth: 4,
+        centerDotSize: 7,
+        showSecHand: true,
+        animAccent: '#f59e0b',
+        animX: 0,
+        animY: 24,
+        animSize: 120,
+      },
     },
-    'Sport Telemetry': {
-      mode: 'telemetry',
-      bgColor: '#09090b',
-      hourColor: '#f4f4f5',
-      minColor: '#f59e0b',
-      weekdayColor: '#a1a1aa',
-      statColor: '#4ade80',
-      fontFamily: 'ui-monospace, SFMono-Regular, monospace',
-      fontWeight: 700,
-      fontSize: 112,
-      digitW: 88,
-      digitH: 120,
-      hourY: 84,
-      minY: 214,
-      digitGap: 12,
-      weekdayY: 30,
-      weekdaySize: 22,
-      weekdayFull: false,
-      statSize: 24,
-      stepsX: 110,
-      stepsY: 368,
-      calX: 258,
-      calY: 368,
+    'Sports Telemetry': {
+      selectedFont: 'JetBrains Mono',
+      config: {
+        mode: 'telemetry',
+        bgColor: '#eeebe7',
+        bgZoom: 1,
+        bgOffsetX: 0,
+        bgOffsetY: 0,
+        bgExposure: 100,
+        bgContrast: 0,
+        bgSaturation: 100,
+        bgBlur: 0,
+        bgVignette: 0,
+        bgFadeTop: false,
+        bgFadeBottom: false,
+        bgFadeLeft: false,
+        bgFadeRight: false,
+        bgFadeIntensity: 0,
+        bgFadeLength: 35,
+        textShadow: 0,
+        fontFamily: '"JetBrains Mono", sans-serif',
+        fontWeight: 700,
+        fontSize: 114,
+        hourColor: '#283cd7',
+        minColor: '#11123b',
+        colonColor: '#11123b',
+        digitW: 88,
+        digitH: 106,
+        clockLayout: 'stacked',
+        timeX: 0,
+        hourY: 110,
+        minY: 208,
+        digitGap: -22,
+        colonGap: 35,
+        colonSize: 100,
+        colonOffsetX: 0,
+        colonOffsetY: 0,
+        weekdayColor: '#11123b',
+        weekdaySize: 24,
+        weekdayX: 0,
+        weekdayY: 51,
+        weekdayFull: true,
+        statColor: '#11123b',
+        statSize: 24,
+        statIconSize: 36,
+        statIconGap: 6,
+        stepsX: 110,
+        stepsY: 382,
+        calX: 258,
+        calY: 382,
+        batteryStyle: 'none',
+        batteryX: 0,
+        batteryY: 14,
+        handStyle: 'baton',
+        dialStyle: 'typography',
+        dialColor: '#27272a',
+        dialOffsetX: 0,
+        dialOffsetY: 0,
+        dialFontSize: 112,
+        dialOpacity: 100,
+        hourHandColor: '#f4f4f5',
+        minHandColor: '#f4f4f5',
+        secHandColor: '#f59e0b',
+        centerDotColor: '#f59e0b',
+        hourHandLen: 108,
+        hourHandWidth: 12,
+        minHandLen: 152,
+        minHandWidth: 8,
+        secHandLen: 166,
+        secHandWidth: 4,
+        centerDotSize: 7,
+        showSecHand: true,
+        animAccent: '#f59e0b',
+        animX: 0,
+        animY: 24,
+        animSize: 120,
+      },
     },
     'Pulse Orbit': {
-      mode: 'animated',
-      bgColor: '#09090b',
-      hourColor: '#f4f4f5',
-      minColor: '#f59e0b',
-      weekdayColor: '#a1a1aa',
-      animAccent: '#f59e0b',
-      animFrames: [],
-      fontFamily: '"Unbounded", sans-serif',
-      fontWeight: 700,
-      fontSize: 96,
-      digitW: 76,
-      digitH: 104,
-      digitGap: 12,
-      weekdayY: 160,
-      weekdaySize: 22,
-      weekdayFull: false,
-      hourY: 204,
-      minY: 316,
-      animX: 0,
-      animY: 24,
-      animSize: 120,
+      selectedFont: 'Fredoka',
+      config: {
+        mode: 'animated',
+        bgColor: '#0b0a14',
+        bgZoom: 1,
+        bgOffsetX: 0,
+        bgOffsetY: 0,
+        bgExposure: 100,
+        bgContrast: 0,
+        bgSaturation: 100,
+        bgBlur: 0,
+        bgVignette: 0,
+        bgFadeTop: false,
+        bgFadeBottom: false,
+        bgFadeLeft: false,
+        bgFadeRight: false,
+        bgFadeIntensity: 0,
+        bgFadeLength: 35,
+        textShadow: 0,
+        fontFamily: '"Fredoka", sans-serif',
+        fontWeight: 600,
+        fontSize: 104,
+        hourColor: '#f4f2ff',
+        minColor: '#a78bfa',
+        colonColor: '#a78bfa',
+        digitW: 52,
+        digitH: 88,
+        clockLayout: 'inline',
+        timeX: 0,
+        hourY: 326,
+        minY: 314,
+        digitGap: 1,
+        colonGap: 30,
+        colonSize: 100,
+        colonOffsetX: 0,
+        colonOffsetY: 0,
+        weekdayColor: '#8e8aa8',
+        weekdaySize: 27,
+        weekdayX: 0,
+        weekdayY: 290,
+        weekdayFull: false,
+        statColor: '#4ade80',
+        statSize: 24,
+        statIconSize: 20,
+        statIconGap: 6,
+        stepsX: 110,
+        stepsY: 376,
+        calX: 258,
+        calY: 376,
+        batteryStyle: 'none',
+        batteryX: 0,
+        batteryY: 14,
+        handStyle: 'baton',
+        dialStyle: 'typography',
+        dialColor: '#27272a',
+        dialOffsetX: 0,
+        dialOffsetY: 0,
+        dialFontSize: 112,
+        dialOpacity: 100,
+        hourHandColor: '#f4f4f5',
+        minHandColor: '#f4f4f5',
+        secHandColor: '#f59e0b',
+        centerDotColor: '#f59e0b',
+        hourHandLen: 108,
+        hourHandWidth: 12,
+        minHandLen: 152,
+        minHandWidth: 8,
+        secHandLen: 166,
+        secHandWidth: 4,
+        centerDotSize: 7,
+        showSecHand: true,
+        animAccent: '#c4b5fd',
+        animX: 0,
+        animY: 51,
+        animSize: 214,
+      },
     },
   };
 
   let cfg = $state<StudioConfig>({
-    mode: 'digital',
-    bgColor: '#080808',
+    ...(PRESETS[DEFAULT_PRESET].config as StudioConfig),
     bgImage: null,
-    bgZoom: 1,
-    bgOffsetX: 0,
-    bgOffsetY: 0,
-    bgExposure: 100,
-    bgContrast: 0,
-    bgSaturation: 100,
-    bgBlur: 0,
-    bgVignette: 0,
-    bgFadeTop: false,
-    bgFadeBottom: false,
-    bgFadeLeft: false,
-    bgFadeRight: false,
-    bgFadeIntensity: 0,
-    bgFadeLength: 35,
-    textShadow: 0,
-    fontFamily: '"Unbounded", sans-serif',
-    fontWeight: 700,
-    fontSize: 136,
-    hourColor: '#f4f4f5',
-    minColor: '#f59e0b',
-    colonColor: '#f4f4f5',
-    digitW: 136,
-    digitH: 144,
-    clockLayout: 'stacked',
-    timeX: 0,
-    hourY: 92,
-    minY: 226,
-    digitGap: 14,
-    colonGap: 16,
-    colonSize: 100,
-    colonOffsetX: 0,
-    colonOffsetY: 0,
-    weekdayColor: '#a1a1aa',
-    weekdaySize: 24,
-    weekdayX: 0,
-    weekdayY: 24,
-    weekdayFull: true,
-    statColor: '#4ade80',
-    statSize: 24,
-    statIconSize: 20,
-    statIconGap: 6,
-    stepsX: 110,
-    stepsY: 376,
-    calX: 258,
-    calY: 376,
-    batteryStyle: 'none',
-    batteryX: 0,
-    batteryY: 14,
-    handStyle: 'baton',
-    dialStyle: 'typography',
-    dialColor: '#27272a',
-    dialOffsetX: 0,
-    dialOffsetY: 0,
-    dialFontSize: 112,
-    dialOpacity: 100,
-    hourHandColor: '#f4f4f5',
-    minHandColor: '#f4f4f5',
-    secHandColor: '#f59e0b',
-    centerDotColor: '#f59e0b',
-    hourHandLen: 108,
-    hourHandWidth: 12,
-    minHandLen: 152,
-    minHandWidth: 8,
-    secHandLen: 166,
-    secHandWidth: 4,
-    centerDotSize: 7,
-    showSecHand: true,
     animFrames: [],
-    animAccent: '#f59e0b',
-    animX: 0,
-    animY: 24,
-    animSize: 120,
   });
 
   type SidebarTab = 'style' | 'layout' | 'image' | 'presets';
@@ -379,8 +676,8 @@
     if (mode === 'animated') g.push('cycle');
     return g;
   }
-  let activePreset = $state<string | null>(null);
-  let selectedFont = $state('Unbounded');
+  let activePreset = $state<string | null>(DEFAULT_PRESET);
+  let selectedFont = $state(PRESETS[DEFAULT_PRESET].selectedFont);
   let fontMenuOpen = $state(false);
   let fontLoading = $state(false);
   let customFontLabel = $state<string | null>(null);
@@ -681,34 +978,48 @@
 
   function renderPresetThumb(name: string) {
     return (canvas: HTMLCanvasElement) => {
+      const preset = PRESETS[name];
       const draw = () => {
         const presetCfg: StudioConfig = untrack(() => ({
           ...cfg,
           bgImage: null,
           animFrames: [],
           customHands: null,
-          clockLayout: 'stacked',
-          timeX: 0,
-          ...PRESETS[name],
+          ...preset.config,
         }));
         renderMockFrame(canvas, presetCfg, '1009', undefined, 0, 35, 3);
       };
       draw();
       document.fonts?.ready.then(draw);
+      const gf = preset.selectedFont ? GOOGLE_FONTS.find((f) => f.name === preset.selectedFont) : undefined;
+      if (gf) ensureGoogleFont(gf).then(draw);
     };
   }
 
-  function applyPreset(name: string) {
+  async function applyPreset(name: string) {
+    const preset = PRESETS[name];
     activePreset = name;
     inspectResult = null;
     inspectError = null;
-    selectedFont = '';
+    selectedFont = preset.selectedFont;
     customFontLabel = null;
     customFontAsset = null;
-    cfg.clockLayout = 'stacked';
-    cfg.timeX = 0;
-    Object.assign(cfg, PRESETS[name]);
+    Object.assign(cfg, preset.config);
     markDirty();
+    if (preset.selectedFont) {
+      const font = GOOGLE_FONTS.find((f) => f.name === preset.selectedFont);
+      if (font) {
+        fontLoading = true;
+        await ensureGoogleFont(font);
+        try {
+          await document.fonts.load(`${font.weight} 120px "${font.name}"`, '0123456789:');
+        } catch {
+          // Fall back silently if offline.
+        }
+        fontLoading = false;
+        markDirty(false);
+      }
+    }
   }
 
   function markEdited() {
@@ -747,23 +1058,27 @@
       cfg.fontSize = 96;
       cfg.digitW = 76;
       cfg.digitH = 104;
-      cfg.weekdayY = 160;
+      cfg.digitGap = -6;
+      cfg.weekdayY = 185;
       cfg.weekdaySize = 24;
-      cfg.hourY = 204;
-      cfg.minY = 316;
+      cfg.weekdayFull = true;
+      cfg.hourY = 217;
+      cfg.minY = 306;
       cfg.animX = 0;
-      cfg.animY = 24;
-      cfg.animSize = 120;
+      cfg.animY = 34;
+      cfg.animSize = 125;
     } else if (mode === 'telemetry') {
-      cfg.fontSize = 112;
+      cfg.fontSize = 103;
       cfg.digitW = 88;
-      cfg.digitH = 120;
-      cfg.weekdayY = 26;
+      cfg.digitH = 122;
+      cfg.digitGap = -9;
+      cfg.weekdayY = 48;
       cfg.weekdaySize = 24;
-      cfg.hourY = 78;
-      cfg.minY = 208;
+      cfg.weekdayFull = true;
+      cfg.hourY = 100;
+      cfg.minY = 195;
       cfg.statSize = 24;
-      cfg.statIconSize = 20;
+      cfg.statIconSize = 36;
       cfg.statIconGap = 6;
       cfg.stepsX = 110;
       cfg.stepsY = 376;
@@ -772,34 +1087,38 @@
       cfg.batteryStyle = 'none';
       cfg.batteryX = 0;
       cfg.batteryY = 14;
-      cfg.weekdayY = 26;
     } else if (mode === 'weekday') {
       cfg.fontSize = 120;
       cfg.digitW = 94;
-      cfg.digitH = 130;
-      cfg.weekdayY = 30;
+      cfg.digitH = 171;
+      cfg.digitGap = -10;
+      cfg.weekdayY = 94;
       cfg.weekdaySize = 24;
-      cfg.hourY = 86;
-      cfg.minY = 248;
+      cfg.weekdayFull = true;
+      cfg.hourY = 107;
+      cfg.minY = 219;
     } else if (mode === 'digital') {
       cfg.fontSize = 136;
-      cfg.digitW = 136;
+      cfg.digitW = 113;
       cfg.digitH = 144;
-      cfg.hourY = 92;
-      cfg.minY = 226;
+      cfg.hourY = 100;
+      cfg.minY = 220;
+      cfg.digitGap = -9;
     } else if (mode === 'analog') {
       cfg.handStyle = 'baton';
+      cfg.dialStyle = 'typography';
       cfg.dialOffsetX = 0;
       cfg.dialOffsetY = 0;
       cfg.dialFontSize = 112;
       cfg.dialOpacity = 100;
       cfg.hourHandLen = 108;
-      cfg.hourHandWidth = 12;
-      cfg.minHandLen = 152;
-      cfg.minHandWidth = 8;
+      cfg.hourHandWidth = 14;
+      cfg.minHandLen = 155;
+      cfg.minHandWidth = 10;
       cfg.secHandLen = 166;
       cfg.secHandWidth = 4;
       cfg.centerDotSize = 7;
+      cfg.showSecHand = true;
     }
   }
 
@@ -953,6 +1272,21 @@
     inspectError = null;
     cfg.mode = mode;
     applyModeLayoutDefaults(mode);
+    if (mode === 'weekday') {
+      cfg.weekdayColor = '#a1a1aa';
+    } else if (mode === 'telemetry') {
+      cfg.weekdayColor = '#c9a27a';
+      cfg.statColor = '#c9a27a';
+    } else if (mode === 'analog') {
+      cfg.dialColor = '#513d2a';
+      cfg.hourHandColor = '#ffecc2';
+      cfg.minHandColor = '#ffecc2';
+      cfg.secHandColor = '#f59e0b';
+      cfg.centerDotColor = '#f59e0b';
+    } else if (mode === 'animated') {
+      cfg.weekdayColor = '#c9a27a';
+      cfg.animAccent = '#f59e0b';
+    }
     const valid = validLayoutGroups(mode);
     if (openLayoutGroup !== null && !valid.includes(openLayoutGroup)) {
       openLayoutGroup = valid[0];
@@ -1081,7 +1415,11 @@
       mockWeekday,
       animFrameIdx,
     ];
-    renderMockFrame(canvasEl, cfg, mockTime, undefined, animFrameIdx, mockSec, mockWeekday);
+    const el = canvasEl;
+    const raf = requestAnimationFrame(() => {
+      renderMockFrame(el, cfg, mockTime, undefined, animFrameIdx, mockSec, mockWeekday);
+    });
+    return () => cancelAnimationFrame(raf);
   });
 
   $effect(() => {
