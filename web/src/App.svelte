@@ -212,7 +212,7 @@
         colonSize: 100,
         colonOffsetX: 0,
         colonOffsetY: 0,
-        weekdayColor: '#a1a1aa',
+        weekdayColor: '#c9a27a',
         weekdaySize: 24,
         weekdayX: 0,
         weekdayY: 24,
@@ -1273,7 +1273,7 @@
     cfg.mode = mode;
     applyModeLayoutDefaults(mode);
     if (mode === 'weekday') {
-      cfg.weekdayColor = '#a1a1aa';
+      cfg.weekdayColor = '#c9a27a';
     } else if (mode === 'telemetry') {
       cfg.weekdayColor = '#c9a27a';
       cfg.statColor = '#c9a27a';
