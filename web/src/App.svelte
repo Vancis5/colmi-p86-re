@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import {
     buildFace,
     clampBgOffsets,
@@ -363,6 +363,22 @@
   ];
 
   let activeTab = $state<SidebarTab>('style');
+  let openLayoutGroup = $state<string | null>('time');
+  const PREVIEW_TIMES = ['1234', '1009', '0856', '2359'] as const;
+
+  function toggleLayoutGroup(id: string, e: MouseEvent) {
+    e.preventDefault();
+    openLayoutGroup = openLayoutGroup === id ? null : id;
+  }
+
+  function validLayoutGroups(mode: FaceMode): string[] {
+    if (mode === 'analog') return ['dial', 'hands', 'second'];
+    const g = ['time', 'cells'];
+    if (mode !== 'digital') g.push('weekday');
+    if (mode === 'telemetry') g.push('stats');
+    if (mode === 'animated') g.push('cycle');
+    return g;
+  }
   let activePreset = $state<string | null>(null);
   let selectedFont = $state('Unbounded');
   let fontMenuOpen = $state(false);
@@ -433,6 +449,9 @@
   let mockSec = $state(35);
   let mockWeekday = $state(3);
   let liveTime = $state(false);
+  let activeTimeIdx = $derived(
+    liveTime ? PREVIEW_TIMES.length : PREVIEW_TIMES.indexOf(mockTime as (typeof PREVIEW_TIMES)[number])
+  );
   let animFrameIdx = $state(0);
 
   function syncLiveClock() {
@@ -452,6 +471,7 @@
   let inspectError = $state<string | null>(null);
 
   let logOpen = $state(false);
+  let dockHeight = $state(0);
   let notice = $state<string | null>(null);
   let replaceDialog = $state<HTMLDialogElement | undefined>(undefined);
   let pendingProjectName = $state('');
@@ -662,7 +682,7 @@
   function renderPresetThumb(name: string) {
     return (canvas: HTMLCanvasElement) => {
       const draw = () => {
-        const presetCfg: StudioConfig = {
+        const presetCfg: StudioConfig = untrack(() => ({
           ...cfg,
           bgImage: null,
           animFrames: [],
@@ -670,7 +690,7 @@
           clockLayout: 'stacked',
           timeX: 0,
           ...PRESETS[name],
-        };
+        }));
         renderMockFrame(canvas, presetCfg, '1009', undefined, 0, 35, 3);
       };
       draw();
@@ -933,6 +953,10 @@
     inspectError = null;
     cfg.mode = mode;
     applyModeLayoutDefaults(mode);
+    const valid = validLayoutGroups(mode);
+    if (openLayoutGroup !== null && !valid.includes(openLayoutGroup)) {
+      openLayoutGroup = valid[0];
+    }
     markDirty();
   }
 
@@ -1637,7 +1661,7 @@
       <div class="stage-bar-group" role="group" aria-label="History">
         <button
           type="button"
-          class="btn bar-icon-btn"
+          class="bar-icon-btn"
           title="Undo (Ctrl+Z)"
           aria-label="Undo"
           aria-keyshortcuts="Control+Z Meta+Z"
@@ -1651,7 +1675,7 @@
         </button>
         <button
           type="button"
-          class="btn bar-icon-btn"
+          class="bar-icon-btn"
           title="Redo (Ctrl+Shift+Z)"
           aria-label="Redo"
           aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
@@ -1667,11 +1691,18 @@
 
       <span class="stage-bar-sep" aria-hidden="true"></span>
 
-      <div class="stage-bar-group time-group" role="group" aria-label="Preview time">
-        {#each ['1234', '1009', '0856', '2359'] as t}
+      <div class="stage-bar-group stage-time-track" role="group" aria-label="Preview time">
+        {#if activeTimeIdx >= 0}
+          <span
+            class="pill stage-time-pill"
+            style={`transform: translateX(${activeTimeIdx * 100}%)`}
+            aria-hidden="true"
+          ></span>
+        {/if}
+        {#each PREVIEW_TIMES as t}
           <button
             type="button"
-            class="btn bar-time-btn font-mono"
+            class="bar-time-btn"
             aria-pressed={!liveTime && mockTime === t}
             onclick={() => {
               liveTime = false;
@@ -1684,7 +1715,7 @@
         {/each}
         <button
           type="button"
-          class="btn bar-time-btn font-mono"
+          class="bar-time-btn"
           aria-pressed={liveTime}
           onclick={() => {
             liveTime = true;
@@ -1698,7 +1729,7 @@
   </section>
 
   <!-- Right side panel -->
-  <aside class="sidebar" aria-label="Face settings">
+  <aside class="sidebar" aria-label="Face settings" style="--dock-h: {dockHeight}px">
     <div class="project-bar">
       <span class="project-title">Project</span>
       <div class="project-actions">
@@ -1957,559 +1988,672 @@
         >
           <div class="panel tab-panel-body">
             {#if cfg.mode === 'analog'}
-              <div class="section-group">
-                <h2>Dial</h2>
-                <div class="row">
-                  {#each ['typography', 'ticks', 'minimal', 'none'] as style}
-                    <button
-                      type="button"
-                      class="btn"
-                      style="flex: 1"
-                      aria-pressed={cfg.dialStyle === style}
-                      onclick={() => {
-                        cfg.dialStyle = style as StudioConfig['dialStyle'];
-                        markEdited();
-                      }}
-                    >
-                      {style[0].toUpperCase() + style.slice(1)}
-                    </button>
-                  {/each}
-                </div>
-                <label for="analog-hand-select" style="display: block; font-size: 11px; opacity: 0.7; margin-top: 4px">Hands</label>
-                <select
-                  id="analog-hand-select"
-                  class="btn"
-                  style="width: 100%; text-align: left"
-                  aria-label="Analog hand style"
-                  value={selectedOfficialHandSet ? `official:${selectedOfficialHandSet}` : (cfg.handStyle ?? 'baton')}
-                  onchange={(e) => onHandSelect((e.currentTarget as HTMLSelectElement).value)}
-                >
-                  <optgroup label="Procedural">
-                    <option value="baton">Baton</option>
-                    <option value="blade">Blade</option>
-                    <option value="needle">Needle</option>
-                  </optgroup>
-                  <optgroup label="Official P86 (MoYoung)">
-                    {#each OFFICIAL_HAND_SETS as hs}
-                      <option value={`official:${hs.id}`}>{hs.label}</option>
-                    {/each}
-                  </optgroup>
-                </select>
-                {#if selectedOfficialHandSet}
-                  <p style="margin: 0; font-size: 11px; opacity: 0.7">
-                    Official MoYoung P86 hands (custom hand lengths disabled)
-                  </p>
-                {/if}
-                <label class="toggle-row">
-                  <span>Second hand</span>
-                  <input
-                    type="checkbox"
-                    class="toggle-check"
-                    bind:checked={cfg.showSecHand}
-                    onchange={markEdited}
-                  />
-                </label>
-              </div>
+              <div class="layout-groups">
+                <details class="layout-group" open={openLayoutGroup === 'dial'}>
+                  <summary class="layout-group-summary" onclick={(e) => toggleLayoutGroup('dial', e)}>
+                    <span class="layout-group-title">Dial</span>
+                    <span class="layout-group-meta">
+                      <span>style and position</span>
+                      <svg class="layout-group-chev" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+                        <path d="M2 3.5L5 7l3-3.5H2z" />
+                      </svg>
+                    </span>
+                  </summary>
+                  <div class="layout-group-body">
+                    <div class="layout-dial-styles">
+                      {#each ['typography', 'ticks', 'minimal', 'none'] as style}
+                        <button
+                          type="button"
+                          class="btn"
+                          aria-pressed={cfg.dialStyle === style}
+                          onclick={() => {
+                            cfg.dialStyle = style as StudioConfig['dialStyle'];
+                            markEdited();
+                          }}
+                        >
+                          {style[0].toUpperCase() + style.slice(1)}
+                        </button>
+                      {/each}
+                    </div>
+                    <div class="grid-2">
+                      <label class="slider-field">
+                        <span class="slider-label">Dial X</span>
+                        <span class="slider-val">{cfg.dialOffsetX ?? 0}</span>
+                        <input type="range" min="-40" max="40" bind:value={cfg.dialOffsetX} oninput={markEdited} style="--slider-progress: {pct(cfg.dialOffsetX ?? 0, -40, 40)}" class="range-slider" />
+                      </label>
+                      <label class="slider-field">
+                        <span class="slider-label">Dial Y</span>
+                        <span class="slider-val">{cfg.dialOffsetY ?? 0}</span>
+                        <input type="range" min="-40" max="40" bind:value={cfg.dialOffsetY} oninput={markEdited} style="--slider-progress: {pct(cfg.dialOffsetY ?? 0, -40, 40)}" class="range-slider" />
+                      </label>
+                      {#if cfg.dialStyle === 'typography'}
+                        <label class="slider-field">
+                          <span class="slider-label">Numeral size</span>
+                          <span class="slider-val">{cfg.dialFontSize ?? 112} px</span>
+                          <input type="range" min="48" max="150" bind:value={cfg.dialFontSize} oninput={markEdited} style="--slider-progress: {pct(cfg.dialFontSize ?? 112, 48, 150)}" class="range-slider" />
+                        </label>
+                      {/if}
+                      <label class="slider-field">
+                        <span class="slider-label">Dial opacity</span>
+                        <span class="slider-val">{cfg.dialOpacity ?? 100}%</span>
+                        <input type="range" min="10" max="100" bind:value={cfg.dialOpacity} oninput={markEdited} style="--slider-progress: {pct(cfg.dialOpacity ?? 100, 10, 100)}" class="range-slider" />
+                      </label>
+                    </div>
+                  </div>
+                </details>
 
-              <div class="grid-2">
-                <label class="slider-field">
-                  <span class="slider-label">Dial X</span>
-                  <span class="slider-val">{cfg.dialOffsetX ?? 0}</span>
-                  <input type="range" min="-40" max="40" bind:value={cfg.dialOffsetX} oninput={markEdited} style="--slider-progress: {pct(cfg.dialOffsetX ?? 0, -40, 40)}" class="range-slider" />
-                </label>
-                <label class="slider-field">
-                  <span class="slider-label">Dial Y</span>
-                  <span class="slider-val">{cfg.dialOffsetY ?? 0}</span>
-                  <input type="range" min="-40" max="40" bind:value={cfg.dialOffsetY} oninput={markEdited} style="--slider-progress: {pct(cfg.dialOffsetY ?? 0, -40, 40)}" class="range-slider" />
-                </label>
-                {#if cfg.dialStyle === 'typography'}
-                  <label class="slider-field">
-                    <span class="slider-label">Numeral size</span>
-                    <span class="slider-val">{cfg.dialFontSize ?? 112} px</span>
-                    <input type="range" min="48" max="150" bind:value={cfg.dialFontSize} oninput={markEdited} style="--slider-progress: {pct(cfg.dialFontSize ?? 112, 48, 150)}" class="range-slider" />
-                  </label>
-                {/if}
-                <label class="slider-field">
-                  <span class="slider-label">Dial opacity</span>
-                  <span class="slider-val">{cfg.dialOpacity ?? 100}%</span>
-                  <input type="range" min="10" max="100" bind:value={cfg.dialOpacity} oninput={markEdited} style="--slider-progress: {pct(cfg.dialOpacity ?? 100, 10, 100)}" class="range-slider" />
-                </label>
-                <label class="slider-field">
-                  <span class="slider-label">Hour length</span>
-                  <span class="slider-val">{cfg.hourHandLen ?? 108}</span>
-                  <input type="range" min="50" max="150" bind:value={cfg.hourHandLen} oninput={markEdited} style="--slider-progress: {pct(cfg.hourHandLen ?? 108, 50, 150)}" class="range-slider" />
-                </label>
-                <label class="slider-field">
-                  <span class="slider-label">Hour width</span>
-                  <span class="slider-val">{cfg.hourHandWidth ?? 12}</span>
-                  <input type="range" min="4" max="24" bind:value={cfg.hourHandWidth} oninput={markEdited} style="--slider-progress: {pct(cfg.hourHandWidth ?? 12, 4, 24)}" class="range-slider" />
-                </label>
-                <label class="slider-field">
-                  <span class="slider-label">Min length</span>
-                  <span class="slider-val">{cfg.minHandLen ?? 152}</span>
-                  <input type="range" min="70" max="180" bind:value={cfg.minHandLen} oninput={markEdited} style="--slider-progress: {pct(cfg.minHandLen ?? 152, 70, 180)}" class="range-slider" />
-                </label>
-                <label class="slider-field">
-                  <span class="slider-label">Min width</span>
-                  <span class="slider-val">{cfg.minHandWidth ?? 8}</span>
-                  <input type="range" min="3" max="18" bind:value={cfg.minHandWidth} oninput={markEdited} style="--slider-progress: {pct(cfg.minHandWidth ?? 8, 3, 18)}" class="range-slider" />
-                </label>
-                {#if cfg.showSecHand}
-                  <label class="slider-field">
-                    <span class="slider-label">Sec length</span>
-                    <span class="slider-val">{cfg.secHandLen ?? 166}</span>
-                    <input type="range" min="80" max="184" bind:value={cfg.secHandLen} oninput={markEdited} style="--slider-progress: {pct(cfg.secHandLen ?? 166, 80, 184)}" class="range-slider" />
-                  </label>
-                  <label class="slider-field">
-                    <span class="slider-label">Sec width</span>
-                    <span class="slider-val">{cfg.secHandWidth ?? 4}</span>
-                    <input type="range" min="2" max="10" bind:value={cfg.secHandWidth} oninput={markEdited} style="--slider-progress: {pct(cfg.secHandWidth ?? 4, 2, 10)}" class="range-slider" />
-                  </label>
-                {/if}
-                <label class="slider-field">
-                  <span class="slider-label">Center dot</span>
-                  <span class="slider-val">{cfg.centerDotSize ?? 7} px</span>
-                  <input type="range" min="3" max="18" bind:value={cfg.centerDotSize} oninput={markEdited} style="--slider-progress: {pct(cfg.centerDotSize ?? 7, 3, 18)}" class="range-slider" />
-                </label>
+                <details class="layout-group" open={openLayoutGroup === 'hands'}>
+                  <summary class="layout-group-summary" onclick={(e) => toggleLayoutGroup('hands', e)}>
+                    <span class="layout-group-title">Hands</span>
+                    <span class="layout-group-meta">
+                      <span>style and size</span>
+                      <svg class="layout-group-chev" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+                        <path d="M2 3.5L5 7l3-3.5H2z" />
+                      </svg>
+                    </span>
+                  </summary>
+                  <div class="layout-group-body">
+                    <label for="analog-hand-select" class="slider-label">Hand style</label>
+                    <select
+                      id="analog-hand-select"
+                      class="btn"
+                      style="width: 100%; min-height: 38px; text-align: left"
+                      aria-label="Analog hand style"
+                      value={selectedOfficialHandSet ? `official:${selectedOfficialHandSet}` : (cfg.handStyle ?? 'baton')}
+                      onchange={(e) => onHandSelect((e.currentTarget as HTMLSelectElement).value)}
+                    >
+                      <optgroup label="Procedural">
+                        <option value="baton">Baton</option>
+                        <option value="blade">Blade</option>
+                        <option value="needle">Needle</option>
+                      </optgroup>
+                      <optgroup label="Official P86 (MoYoung)">
+                        {#each OFFICIAL_HAND_SETS as hs}
+                          <option value={`official:${hs.id}`}>{hs.label}</option>
+                        {/each}
+                      </optgroup>
+                    </select>
+                    {#if selectedOfficialHandSet}
+                      <p style="margin: 0; font-size: 11px; opacity: 0.7">
+                        Official MoYoung P86 hands (custom hand lengths disabled)
+                      </p>
+                    {/if}
+                    <div class="grid-2">
+                      <label class="slider-field">
+                        <span class="slider-label">Hour length</span>
+                        <span class="slider-val">{cfg.hourHandLen ?? 108}</span>
+                        <input type="range" min="50" max="150" bind:value={cfg.hourHandLen} oninput={markEdited} style="--slider-progress: {pct(cfg.hourHandLen ?? 108, 50, 150)}" class="range-slider" />
+                      </label>
+                      <label class="slider-field">
+                        <span class="slider-label">Hour width</span>
+                        <span class="slider-val">{cfg.hourHandWidth ?? 12}</span>
+                        <input type="range" min="4" max="24" bind:value={cfg.hourHandWidth} oninput={markEdited} style="--slider-progress: {pct(cfg.hourHandWidth ?? 12, 4, 24)}" class="range-slider" />
+                      </label>
+                      <label class="slider-field">
+                        <span class="slider-label">Min length</span>
+                        <span class="slider-val">{cfg.minHandLen ?? 152}</span>
+                        <input type="range" min="70" max="180" bind:value={cfg.minHandLen} oninput={markEdited} style="--slider-progress: {pct(cfg.minHandLen ?? 152, 70, 180)}" class="range-slider" />
+                      </label>
+                      <label class="slider-field">
+                        <span class="slider-label">Min width</span>
+                        <span class="slider-val">{cfg.minHandWidth ?? 8}</span>
+                        <input type="range" min="3" max="18" bind:value={cfg.minHandWidth} oninput={markEdited} style="--slider-progress: {pct(cfg.minHandWidth ?? 8, 3, 18)}" class="range-slider" />
+                      </label>
+                    </div>
+                  </div>
+                </details>
+
+                <details class="layout-group" open={openLayoutGroup === 'second'}>
+                  <summary class="layout-group-summary" onclick={(e) => toggleLayoutGroup('second', e)}>
+                    <span class="layout-group-title">Second and center</span>
+                    <span class="layout-group-meta">
+                      <span>hand and dot</span>
+                      <svg class="layout-group-chev" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+                        <path d="M2 3.5L5 7l3-3.5H2z" />
+                      </svg>
+                    </span>
+                  </summary>
+                  <div class="layout-group-body">
+                    <label class="toggle-row" style="min-height: 32px">
+                      <span>Second hand</span>
+                      <input
+                        type="checkbox"
+                        class="toggle-check"
+                        bind:checked={cfg.showSecHand}
+                        onchange={markEdited}
+                      />
+                    </label>
+                    <div class="grid-2">
+                      {#if cfg.showSecHand}
+                        <label class="slider-field">
+                          <span class="slider-label">Sec length</span>
+                          <span class="slider-val">{cfg.secHandLen ?? 166}</span>
+                          <input type="range" min="80" max="184" bind:value={cfg.secHandLen} oninput={markEdited} style="--slider-progress: {pct(cfg.secHandLen ?? 166, 80, 184)}" class="range-slider" />
+                        </label>
+                        <label class="slider-field">
+                          <span class="slider-label">Sec width</span>
+                          <span class="slider-val">{cfg.secHandWidth ?? 4}</span>
+                          <input type="range" min="2" max="10" bind:value={cfg.secHandWidth} oninput={markEdited} style="--slider-progress: {pct(cfg.secHandWidth ?? 4, 2, 10)}" class="range-slider" />
+                        </label>
+                      {/if}
+                      <label class="slider-field">
+                        <span class="slider-label">Center dot</span>
+                        <span class="slider-val">{cfg.centerDotSize ?? 7} px</span>
+                        <input type="range" min="3" max="18" bind:value={cfg.centerDotSize} oninput={markEdited} style="--slider-progress: {pct(cfg.centerDotSize ?? 7, 3, 18)}" class="range-slider" />
+                      </label>
+                    </div>
+                  </div>
+                </details>
               </div>
 
               <div class="row">
                 <button type="button" class="btn" style="flex: 1" onclick={resetLayout}>Reset layout</button>
               </div>
             {:else}
-              {#if cfg.mode === 'animated'}
-                <div class="row">
-                  <label class="btn" style="flex: 1">
-                    {cfg.animFrames.length ? `${cfg.animFrames.length} images loaded (tap to cycle)` : 'Upload PNGs (1 per tap)'}
-                    <input type="file" accept="image/*" multiple onchange={onAnimFramesUpload} class="hidden" />
-                  </label>
-                  {#if cfg.animFrames.length}
-                    <button type="button" class="btn" onclick={() => { cfg.animFrames = []; animFrameDataUrls = []; markDirty(); }}>Clear</button>
-                  {/if}
-                </div>
-              {/if}
+              <div class="layout-groups">
+                <details class="layout-group" open={openLayoutGroup === 'time'}>
+                  <summary class="layout-group-summary" onclick={(e) => toggleLayoutGroup('time', e)}>
+                    <span class="layout-group-title">Time</span>
+                    <span class="layout-group-meta">
+                      <span>position and size</span>
+                      <svg class="layout-group-chev" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+                        <path d="M2 3.5L5 7l3-3.5H2z" />
+                      </svg>
+                    </span>
+                  </summary>
+                  <div class="layout-group-body">
+                    <div class="toggle-row">
+                      <span>Clock layout</span>
+                      <div class="mode-seg" role="group" aria-label="Clock layout" style="width: auto">
+                        <button
+                          type="button"
+                          class="mode-seg-btn"
+                          aria-pressed={(cfg.clockLayout ?? 'stacked') === 'stacked'}
+                          onclick={() => setClockLayout('stacked')}
+                        >
+                          Stacked
+                        </button>
+                        <button
+                          type="button"
+                          class="mode-seg-btn"
+                          aria-pressed={cfg.clockLayout === 'inline'}
+                          onclick={() => setClockLayout('inline')}
+                        >
+                          Inline
+                        </button>
+                      </div>
+                    </div>
 
-              {#if cfg.mode !== 'digital'}
-                <div class="toggle-row">
-                  <span>Day format</span>
-                  <div class="mode-seg" role="group" aria-label="Day format" style="width: auto">
-                    <button
-                      type="button"
-                      class="mode-seg-btn"
-                      aria-pressed={cfg.weekdayFull}
-                      onclick={() => {
-                        if (!cfg.weekdayFull) {
-                          cfg.weekdayFull = true;
-                          markEdited();
-                        }
-                      }}
-                    >
-                      Full
-                    </button>
-                    <button
-                      type="button"
-                      class="mode-seg-btn"
-                      aria-pressed={!cfg.weekdayFull}
-                      onclick={() => {
-                        if (cfg.weekdayFull) {
-                          cfg.weekdayFull = false;
-                          markEdited();
-                        }
-                      }}
-                    >
-                      Short
-                    </button>
+                    <div class="grid-2">
+                      <label class="slider-field">
+                        <span class="slider-label">Time X</span>
+                        <span class="slider-val">{cfg.timeX ?? 0}</span>
+                        <input
+                          type="range"
+                          min="-120"
+                          max="120"
+                          bind:value={cfg.timeX}
+                          oninput={markEdited}
+                          style="--slider-progress: {pct(cfg.timeX ?? 0, -120, 120)}"
+                          class="range-slider"
+                        />
+                      </label>
+
+                      <label class="slider-field">
+                        <span class="slider-label">Font size</span>
+                        <span class="slider-val">{cfg.fontSize} px</span>
+                        <input
+                          type="range"
+                          min={cfg.clockLayout === 'inline' ? 40 : 72}
+                          max={cfg.clockLayout === 'inline' ? 110 : 160}
+                          bind:value={cfg.fontSize}
+                          oninput={markEdited}
+                          style="--slider-progress: {pct(cfg.fontSize, cfg.clockLayout === 'inline' ? 40 : 72, cfg.clockLayout === 'inline' ? 110 : 160)}"
+                          class="range-slider"
+                        />
+                      </label>
+
+                      <label class="slider-field">
+                        <span class="slider-label">Digit gap</span>
+                        <span class="slider-val">{cfg.digitGap} px</span>
+                        <input
+                          type="range"
+                          min={cfg.clockLayout === 'inline' ? -16 : -40}
+                          max="40"
+                          bind:value={cfg.digitGap}
+                          oninput={markEdited}
+                          style="--slider-progress: {pct(cfg.digitGap, cfg.clockLayout === 'inline' ? -16 : -40, 40)}"
+                          class="range-slider"
+                        />
+                      </label>
+
+                      {#if cfg.clockLayout === 'inline'}
+                        <label class="slider-field">
+                          <span class="slider-label">Colon gap</span>
+                          <span class="slider-val">{cfg.colonGap ?? 16} px</span>
+                          <input
+                            type="range"
+                            min="0"
+                            max="64"
+                            bind:value={cfg.colonGap}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.colonGap ?? 16, 0, 64)}"
+                            class="range-slider"
+                          />
+                        </label>
+
+                        <label class="slider-field">
+                          <span class="slider-label">Colon size</span>
+                          <span class="slider-val">{cfg.colonSize ?? 100}%</span>
+                          <input
+                            type="range"
+                            min="40"
+                            max="160"
+                            bind:value={cfg.colonSize}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.colonSize ?? 100, 40, 160)}"
+                            class="range-slider"
+                          />
+                        </label>
+
+                        <label class="slider-field">
+                          <span class="slider-label">Colon X</span>
+                          <span class="slider-val">{cfg.colonOffsetX ?? 0}</span>
+                          <input
+                            type="range"
+                            min="-30"
+                            max="30"
+                            bind:value={cfg.colonOffsetX}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.colonOffsetX ?? 0, -30, 30)}"
+                            class="range-slider"
+                          />
+                        </label>
+
+                        <label class="slider-field">
+                          <span class="slider-label">Colon Y</span>
+                          <span class="slider-val">{cfg.colonOffsetY ?? 0}</span>
+                          <input
+                            type="range"
+                            min="-30"
+                            max="30"
+                            bind:value={cfg.colonOffsetY}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.colonOffsetY ?? 0, -30, 30)}"
+                            class="range-slider"
+                          />
+                        </label>
+
+                        <label class="slider-field">
+                          <span class="slider-label">Time Y</span>
+                          <span class="slider-val">{cfg.hourY}</span>
+                          <input
+                            type="range"
+                            min="16"
+                            max="380"
+                            bind:value={cfg.hourY}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.hourY, 16, 380)}"
+                            class="range-slider"
+                          />
+                        </label>
+                      {:else}
+                        <label class="slider-field">
+                          <span class="slider-label">Line gap</span>
+                          <span class="slider-val">{cfg.minY - cfg.hourY} px</span>
+                          <input
+                            type="range"
+                            min="80"
+                            max="240"
+                            value={Math.max(80, Math.min(240, cfg.minY - cfg.hourY))}
+                            oninput={(e) => {
+                              const gap = Number((e.currentTarget as HTMLInputElement).value);
+                              cfg.minY = Math.max(140, Math.min(340, cfg.hourY + gap));
+                              markEdited();
+                            }}
+                            style="--slider-progress: {pct(Math.max(80, Math.min(240, cfg.minY - cfg.hourY)), 80, 240)}"
+                            class="range-slider"
+                          />
+                        </label>
+
+                        <label class="slider-field">
+                          <span class="slider-label">Hours Y</span>
+                          <span class="slider-val">{cfg.hourY}</span>
+                          <input
+                            type="range"
+                            min="16"
+                            max="240"
+                            bind:value={cfg.hourY}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.hourY, 16, 240)}"
+                            class="range-slider"
+                          />
+                        </label>
+
+                        <label class="slider-field">
+                          <span class="slider-label">Minutes Y</span>
+                          <span class="slider-val">{cfg.minY}</span>
+                          <input
+                            type="range"
+                            min="140"
+                            max="340"
+                            bind:value={cfg.minY}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.minY, 140, 340)}"
+                            class="range-slider"
+                          />
+                        </label>
+                      {/if}
+                    </div>
                   </div>
-                </div>
-              {/if}
+                </details>
 
-              <div class="toggle-row">
-                <span>Clock layout</span>
-                <div class="mode-seg" role="group" aria-label="Clock layout" style="width: auto">
-                  <button
-                    type="button"
-                    class="mode-seg-btn"
-                    aria-pressed={(cfg.clockLayout ?? 'stacked') === 'stacked'}
-                    onclick={() => setClockLayout('stacked')}
-                  >
-                    Stacked
-                  </button>
-                  <button
-                    type="button"
-                    class="mode-seg-btn"
-                    aria-pressed={cfg.clockLayout === 'inline'}
-                    onclick={() => setClockLayout('inline')}
-                  >
-                    Inline
-                  </button>
-                </div>
-              </div>
+                <details class="layout-group" open={openLayoutGroup === 'cells'}>
+                  <summary class="layout-group-summary" onclick={(e) => toggleLayoutGroup('cells', e)}>
+                    <span class="layout-group-title">Digit cells</span>
+                    <span class="layout-group-meta">
+                      <span>width and height</span>
+                      <svg class="layout-group-chev" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+                        <path d="M2 3.5L5 7l3-3.5H2z" />
+                      </svg>
+                    </span>
+                  </summary>
+                  <div class="layout-group-body">
+                    <div class="grid-2">
+                      <label class="slider-field">
+                        <span class="slider-label">Digit cell width</span>
+                        <span class="slider-val">{cfg.digitW}</span>
+                        <input
+                          type="range"
+                          min={cfg.clockLayout === 'inline' ? 28 : 64}
+                          max={cfg.clockLayout === 'inline' ? 96 : 160}
+                          bind:value={cfg.digitW}
+                          oninput={markEdited}
+                          style="--slider-progress: {pct(cfg.digitW, cfg.clockLayout === 'inline' ? 28 : 64, cfg.clockLayout === 'inline' ? 96 : 160)}"
+                          class="range-slider"
+                        />
+                      </label>
 
-              <div class="grid-2">
-                <label class="slider-field">
-                  <span class="slider-label">Time X</span>
-                  <span class="slider-val">{cfg.timeX ?? 0}</span>
-                  <input
-                    type="range"
-                    min="-120"
-                    max="120"
-                    bind:value={cfg.timeX}
-                    oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.timeX ?? 0, -120, 120)}"
-                    class="range-slider"
-                  />
-                </label>
-
-                <label class="slider-field">
-                  <span class="slider-label">Font size</span>
-                  <span class="slider-val">{cfg.fontSize} px</span>
-                  <input
-                    type="range"
-                    min={cfg.clockLayout === 'inline' ? 40 : 72}
-                    max={cfg.clockLayout === 'inline' ? 110 : 160}
-                    bind:value={cfg.fontSize}
-                    oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.fontSize, cfg.clockLayout === 'inline' ? 40 : 72, cfg.clockLayout === 'inline' ? 110 : 160)}"
-                    class="range-slider"
-                  />
-                </label>
-
-                <label class="slider-field">
-                  <span class="slider-label">Digit gap</span>
-                  <span class="slider-val">{cfg.digitGap} px</span>
-                  <input
-                    type="range"
-                    min={cfg.clockLayout === 'inline' ? -16 : 0}
-                    max="40"
-                    bind:value={cfg.digitGap}
-                    oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.digitGap, cfg.clockLayout === 'inline' ? -16 : 0, 40)}"
-                    class="range-slider"
-                  />
-                </label>
-
-                {#if cfg.clockLayout === 'inline'}
-                  <label class="slider-field">
-                    <span class="slider-label">Colon gap</span>
-                    <span class="slider-val">{cfg.colonGap ?? 16} px</span>
-                    <input
-                      type="range"
-                      min="0"
-                      max="64"
-                      bind:value={cfg.colonGap}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.colonGap ?? 16, 0, 64)}"
-                      class="range-slider"
-                    />
-                  </label>
-
-                  <label class="slider-field">
-                    <span class="slider-label">Colon size</span>
-                    <span class="slider-val">{cfg.colonSize ?? 100}%</span>
-                    <input
-                      type="range"
-                      min="40"
-                      max="160"
-                      bind:value={cfg.colonSize}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.colonSize ?? 100, 40, 160)}"
-                      class="range-slider"
-                    />
-                  </label>
-
-                  <label class="slider-field">
-                    <span class="slider-label">Colon X</span>
-                    <span class="slider-val">{cfg.colonOffsetX ?? 0}</span>
-                    <input
-                      type="range"
-                      min="-30"
-                      max="30"
-                      bind:value={cfg.colonOffsetX}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.colonOffsetX ?? 0, -30, 30)}"
-                      class="range-slider"
-                    />
-                  </label>
-
-                  <label class="slider-field">
-                    <span class="slider-label">Colon Y</span>
-                    <span class="slider-val">{cfg.colonOffsetY ?? 0}</span>
-                    <input
-                      type="range"
-                      min="-30"
-                      max="30"
-                      bind:value={cfg.colonOffsetY}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.colonOffsetY ?? 0, -30, 30)}"
-                      class="range-slider"
-                    />
-                  </label>
-
-                  <label class="slider-field">
-                    <span class="slider-label">Time Y</span>
-                    <span class="slider-val">{cfg.hourY}</span>
-                    <input
-                      type="range"
-                      min="16"
-                      max="380"
-                      bind:value={cfg.hourY}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.hourY, 16, 380)}"
-                      class="range-slider"
-                    />
-                  </label>
-                {:else}
-                  <label class="slider-field">
-                    <span class="slider-label">Line gap</span>
-                    <span class="slider-val">{cfg.minY - cfg.hourY} px</span>
-                    <input
-                      type="range"
-                      min="80"
-                      max="240"
-                      value={Math.max(80, Math.min(240, cfg.minY - cfg.hourY))}
-                      oninput={(e) => {
-                        const gap = Number((e.currentTarget as HTMLInputElement).value);
-                        cfg.minY = Math.max(140, Math.min(340, cfg.hourY + gap));
-                        markEdited();
-                      }}
-                      style="--slider-progress: {pct(Math.max(80, Math.min(240, cfg.minY - cfg.hourY)), 80, 240)}"
-                      class="range-slider"
-                    />
-                  </label>
-
-                  <label class="slider-field">
-                    <span class="slider-label">Hours Y</span>
-                    <span class="slider-val">{cfg.hourY}</span>
-                    <input
-                      type="range"
-                      min="16"
-                      max="240"
-                      bind:value={cfg.hourY}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.hourY, 16, 240)}"
-                      class="range-slider"
-                    />
-                  </label>
-
-                  <label class="slider-field">
-                    <span class="slider-label">Minutes Y</span>
-                    <span class="slider-val">{cfg.minY}</span>
-                    <input
-                      type="range"
-                      min="140"
-                      max="340"
-                      bind:value={cfg.minY}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.minY, 140, 340)}"
-                      class="range-slider"
-                    />
-                  </label>
-                {/if}
-
-                <label class="slider-field">
-                  <span class="slider-label">Digit cell width</span>
-                  <span class="slider-val">{cfg.digitW}</span>
-                  <input
-                    type="range"
-                    min={cfg.clockLayout === 'inline' ? 28 : 64}
-                    max={cfg.clockLayout === 'inline' ? 96 : 160}
-                    bind:value={cfg.digitW}
-                    oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.digitW, cfg.clockLayout === 'inline' ? 28 : 64, cfg.clockLayout === 'inline' ? 96 : 160)}"
-                    class="range-slider"
-                  />
-                </label>
-
-                <label class="slider-field">
-                  <span class="slider-label">Digit cell height</span>
-                  <span class="slider-val">{cfg.digitH}</span>
-                  <input
-                    type="range"
-                    min={cfg.clockLayout === 'inline' ? 48 : 80}
-                    max="180"
-                    bind:value={cfg.digitH}
-                    oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.digitH, cfg.clockLayout === 'inline' ? 48 : 80, 180)}"
-                    class="range-slider"
-                  />
-                </label>
+                      <label class="slider-field">
+                        <span class="slider-label">Digit cell height</span>
+                        <span class="slider-val">{cfg.digitH}</span>
+                        <input
+                          type="range"
+                          min={cfg.clockLayout === 'inline' ? 48 : 80}
+                          max="180"
+                          bind:value={cfg.digitH}
+                          oninput={markEdited}
+                          style="--slider-progress: {pct(cfg.digitH, cfg.clockLayout === 'inline' ? 48 : 80, 180)}"
+                          class="range-slider"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </details>
 
                 {#if cfg.mode !== 'digital'}
-                  <label class="slider-field">
-                    <span class="slider-label">Weekday size</span>
-                    <span class="slider-val">{cfg.weekdaySize} px</span>
-                    <input
-                      type="range"
-                      min="14"
-                      max="44"
-                      bind:value={cfg.weekdaySize}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.weekdaySize, 14, 44)}"
-                      class="range-slider"
-                    />
-                  </label>
-                  <label class="slider-field">
-                    <span class="slider-label">Weekday X</span>
-                    <span class="slider-val">{cfg.weekdayX ?? 0}</span>
-                    <input
-                      type="range"
-                      min="-130"
-                      max="130"
-                      bind:value={cfg.weekdayX}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.weekdayX ?? 0, -130, 130)}"
-                      class="range-slider"
-                    />
-                  </label>
-                  <label class="slider-field">
-                    <span class="slider-label">Weekday Y</span>
-                    <span class="slider-val">{cfg.weekdayY}</span>
-                    <input
-                      type="range"
-                      min="8"
-                      max="400"
-                      bind:value={cfg.weekdayY}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.weekdayY, 8, 400)}"
-                      class="range-slider"
-                    />
-                  </label>
+                  <details class="layout-group" open={openLayoutGroup === 'weekday'}>
+                    <summary class="layout-group-summary" onclick={(e) => toggleLayoutGroup('weekday', e)}>
+                      <span class="layout-group-title">Weekday</span>
+                      <span class="layout-group-meta">
+                        <span>format and position</span>
+                        <svg class="layout-group-chev" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+                          <path d="M2 3.5L5 7l3-3.5H2z" />
+                        </svg>
+                      </span>
+                    </summary>
+                    <div class="layout-group-body">
+                      <div class="toggle-row">
+                        <span>Day format</span>
+                        <div class="mode-seg" role="group" aria-label="Day format" style="width: auto">
+                          <button
+                            type="button"
+                            class="mode-seg-btn"
+                            aria-pressed={cfg.weekdayFull}
+                            onclick={() => {
+                              if (!cfg.weekdayFull) {
+                                cfg.weekdayFull = true;
+                                markEdited();
+                              }
+                            }}
+                          >
+                            Full
+                          </button>
+                          <button
+                            type="button"
+                            class="mode-seg-btn"
+                            aria-pressed={!cfg.weekdayFull}
+                            onclick={() => {
+                              if (cfg.weekdayFull) {
+                                cfg.weekdayFull = false;
+                                markEdited();
+                              }
+                            }}
+                          >
+                            Short
+                          </button>
+                        </div>
+                      </div>
+
+                      <div class="grid-2">
+                        <label class="slider-field">
+                          <span class="slider-label">Weekday size</span>
+                          <span class="slider-val">{cfg.weekdaySize} px</span>
+                          <input
+                            type="range"
+                            min="14"
+                            max="44"
+                            bind:value={cfg.weekdaySize}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.weekdaySize, 14, 44)}"
+                            class="range-slider"
+                          />
+                        </label>
+                        <label class="slider-field">
+                          <span class="slider-label">Weekday X</span>
+                          <span class="slider-val">{cfg.weekdayX ?? 0}</span>
+                          <input
+                            type="range"
+                            min="-130"
+                            max="130"
+                            bind:value={cfg.weekdayX}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.weekdayX ?? 0, -130, 130)}"
+                            class="range-slider"
+                          />
+                        </label>
+                        <label class="slider-field">
+                          <span class="slider-label">Weekday Y</span>
+                          <span class="slider-val">{cfg.weekdayY}</span>
+                          <input
+                            type="range"
+                            min="8"
+                            max="400"
+                            bind:value={cfg.weekdayY}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.weekdayY, 8, 400)}"
+                            class="range-slider"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  </details>
                 {/if}
 
                 {#if cfg.mode === 'telemetry'}
-                  <label class="slider-field">
-                    <span class="slider-label">Steps X</span>
-                    <span class="slider-val">{cfg.stepsX}</span>
-                    <input
-                      type="range"
-                      min="36"
-                      max="332"
-                      bind:value={cfg.stepsX}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.stepsX, 36, 332)}"
-                      class="range-slider"
-                    />
-                  </label>
-                  <label class="slider-field">
-                    <span class="slider-label">Steps Y</span>
-                    <span class="slider-val">{cfg.stepsY}</span>
-                    <input
-                      type="range"
-                      min="20"
-                      max="410"
-                      bind:value={cfg.stepsY}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.stepsY, 20, 410)}"
-                      class="range-slider"
-                    />
-                  </label>
-                  <label class="slider-field">
-                    <span class="slider-label">Calories X</span>
-                    <span class="slider-val">{cfg.calX}</span>
-                    <input
-                      type="range"
-                      min="36"
-                      max="332"
-                      bind:value={cfg.calX}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.calX, 36, 332)}"
-                      class="range-slider"
-                    />
-                  </label>
-                  <label class="slider-field">
-                    <span class="slider-label">Calories Y</span>
-                    <span class="slider-val">{cfg.calY}</span>
-                    <input
-                      type="range"
-                      min="20"
-                      max="410"
-                      bind:value={cfg.calY}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.calY, 20, 410)}"
-                      class="range-slider"
-                    />
-                  </label>
-                  <label class="slider-field">
-                    <span class="slider-label">Stat size</span>
-                    <span class="slider-val">{cfg.statSize} px</span>
-                    <input
-                      type="range"
-                      min="14"
-                      max="40"
-                      bind:value={cfg.statSize}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.statSize, 14, 40)}"
-                      class="range-slider"
-                    />
-                  </label>
-                  <label class="slider-field">
-                    <span class="slider-label">Icon size</span>
-                    <span class="slider-val">{cfg.statIconSize} px</span>
-                    <input
-                      type="range"
-                      min="10"
-                      max="36"
-                      bind:value={cfg.statIconSize}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.statIconSize, 10, 36)}"
-                      class="range-slider"
-                    />
-                  </label>
-                  <label class="slider-field">
-                    <span class="slider-label">Icon gap</span>
-                    <span class="slider-val">{cfg.statIconGap} px</span>
-                    <input
-                      type="range"
-                      min="0"
-                      max="24"
-                      bind:value={cfg.statIconGap}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.statIconGap, 0, 24)}"
-                      class="range-slider"
-                    />
-                  </label>
+                  <details class="layout-group" open={openLayoutGroup === 'stats'}>
+                    <summary class="layout-group-summary" onclick={(e) => toggleLayoutGroup('stats', e)}>
+                      <span class="layout-group-title">Stats</span>
+                      <span class="layout-group-meta">
+                        <span>steps and calories</span>
+                        <svg class="layout-group-chev" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+                          <path d="M2 3.5L5 7l3-3.5H2z" />
+                        </svg>
+                      </span>
+                    </summary>
+                    <div class="layout-group-body">
+                      <div class="grid-2">
+                        <label class="slider-field">
+                          <span class="slider-label">Steps X</span>
+                          <span class="slider-val">{cfg.stepsX}</span>
+                          <input
+                            type="range"
+                            min="36"
+                            max="332"
+                            bind:value={cfg.stepsX}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.stepsX, 36, 332)}"
+                            class="range-slider"
+                          />
+                        </label>
+                        <label class="slider-field">
+                          <span class="slider-label">Steps Y</span>
+                          <span class="slider-val">{cfg.stepsY}</span>
+                          <input
+                            type="range"
+                            min="20"
+                            max="410"
+                            bind:value={cfg.stepsY}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.stepsY, 20, 410)}"
+                            class="range-slider"
+                          />
+                        </label>
+                        <label class="slider-field">
+                          <span class="slider-label">Calories X</span>
+                          <span class="slider-val">{cfg.calX}</span>
+                          <input
+                            type="range"
+                            min="36"
+                            max="332"
+                            bind:value={cfg.calX}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.calX, 36, 332)}"
+                            class="range-slider"
+                          />
+                        </label>
+                        <label class="slider-field">
+                          <span class="slider-label">Calories Y</span>
+                          <span class="slider-val">{cfg.calY}</span>
+                          <input
+                            type="range"
+                            min="20"
+                            max="410"
+                            bind:value={cfg.calY}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.calY, 20, 410)}"
+                            class="range-slider"
+                          />
+                        </label>
+                        <label class="slider-field">
+                          <span class="slider-label">Stat size</span>
+                          <span class="slider-val">{cfg.statSize} px</span>
+                          <input
+                            type="range"
+                            min="14"
+                            max="40"
+                            bind:value={cfg.statSize}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.statSize, 14, 40)}"
+                            class="range-slider"
+                          />
+                        </label>
+                        <label class="slider-field">
+                          <span class="slider-label">Icon size</span>
+                          <span class="slider-val">{cfg.statIconSize} px</span>
+                          <input
+                            type="range"
+                            min="10"
+                            max="36"
+                            bind:value={cfg.statIconSize}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.statIconSize, 10, 36)}"
+                            class="range-slider"
+                          />
+                        </label>
+                        <label class="slider-field">
+                          <span class="slider-label">Icon gap</span>
+                          <span class="slider-val">{cfg.statIconGap} px</span>
+                          <input
+                            type="range"
+                            min="0"
+                            max="24"
+                            bind:value={cfg.statIconGap}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.statIconGap, 0, 24)}"
+                            class="range-slider"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  </details>
                 {/if}
 
                 {#if cfg.mode === 'animated'}
-                  <label class="slider-field">
-                    <span class="slider-label">Cycle X</span>
-                    <span class="slider-val">{cfg.animX}</span>
-                    <input
-                      type="range"
-                      min="-152"
-                      max="152"
-                      bind:value={cfg.animX}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.animX, -152, 152)}"
-                      class="range-slider"
-                    />
-                  </label>
-                  <label class="slider-field">
-                    <span class="slider-label">Cycle Y</span>
-                    <span class="slider-val">{cfg.animY}</span>
-                    <input
-                      type="range"
-                      min="8"
-                      max="260"
-                      bind:value={cfg.animY}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.animY, 8, 260)}"
-                      class="range-slider"
-                    />
-                  </label>
-                  <label class="slider-field">
-                    <span class="slider-label">Cycle size</span>
-                    <span class="slider-val">{cfg.animSize} px</span>
-                    <input
-                      type="range"
-                      min="64"
-                      max="214"
-                      bind:value={cfg.animSize}
-                      oninput={markEdited}
-                      style="--slider-progress: {pct(cfg.animSize, 64, 214)}"
-                      class="range-slider"
-                    />
-                  </label>
+                  <details class="layout-group" open={openLayoutGroup === 'cycle'}>
+                    <summary class="layout-group-summary" onclick={(e) => toggleLayoutGroup('cycle', e)}>
+                      <span class="layout-group-title">Cycle</span>
+                      <span class="layout-group-meta">
+                        <span>images and placement</span>
+                        <svg class="layout-group-chev" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+                          <path d="M2 3.5L5 7l3-3.5H2z" />
+                        </svg>
+                      </span>
+                    </summary>
+                    <div class="layout-group-body">
+                      <div class="row">
+                        <label class="btn" style="flex: 1">
+                          {cfg.animFrames.length ? `${cfg.animFrames.length} images loaded (tap to cycle)` : 'Upload PNGs (1 per tap)'}
+                          <input type="file" accept="image/*" multiple onchange={onAnimFramesUpload} class="hidden" />
+                        </label>
+                        {#if cfg.animFrames.length}
+                          <button type="button" class="btn" onclick={() => { cfg.animFrames = []; animFrameDataUrls = []; markDirty(); }}>Clear</button>
+                        {/if}
+                      </div>
+
+                      <div class="grid-2">
+                        <label class="slider-field">
+                          <span class="slider-label">Cycle X</span>
+                          <span class="slider-val">{cfg.animX}</span>
+                          <input
+                            type="range"
+                            min="-152"
+                            max="152"
+                            bind:value={cfg.animX}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.animX, -152, 152)}"
+                            class="range-slider"
+                          />
+                        </label>
+                        <label class="slider-field">
+                          <span class="slider-label">Cycle Y</span>
+                          <span class="slider-val">{cfg.animY}</span>
+                          <input
+                            type="range"
+                            min="8"
+                            max="260"
+                            bind:value={cfg.animY}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.animY, 8, 260)}"
+                            class="range-slider"
+                          />
+                        </label>
+                        <label class="slider-field">
+                          <span class="slider-label">Cycle size</span>
+                          <span class="slider-val">{cfg.animSize} px</span>
+                          <input
+                            type="range"
+                            min="64"
+                            max="214"
+                            bind:value={cfg.animSize}
+                            oninput={markEdited}
+                            style="--slider-progress: {pct(cfg.animSize, 64, 214)}"
+                            class="range-slider"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  </details>
                 {/if}
               </div>
 
@@ -2735,7 +2879,7 @@
     </div>
 
     <!-- Pinned action dock -->
-    <div class="dock">
+    <div class="dock" bind:clientHeight={dockHeight}>
       <div
         class={[
           'dock-status',
@@ -2778,28 +2922,29 @@
         <p class="dock-notice" role="status">{notice}</p>
       {/if}
 
-      <button
-        type="button"
-        class={['btn btn-installer', canDownload && 'btn-primary']}
-        disabled={!canDownload}
-        onclick={downloadFlasher}
-      >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-          <polyline points="7 10 12 15 17 10" />
-          <line x1="12" x2="12" y1="15" y2="3" />
-        </svg>
-        <span>Download installer (.pyw)</span>
-      </button>
-
-      <button
-        type="button"
-        class={['btn btn-compile', !canDownload && 'btn-primary']}
-        disabled={building}
-        onclick={runBuild}
-      >
-        {building ? 'Compiling…' : 'Compile and verify'}
-      </button>
+      {#if canDownload}
+        <button
+          type="button"
+          class="btn btn-installer btn-primary"
+          onclick={downloadFlasher}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" x2="12" y1="15" y2="3" />
+          </svg>
+          <span>Download installer (.pyw)</span>
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="btn btn-installer btn-primary"
+          disabled={building}
+          onclick={runBuild}
+        >
+          {building ? 'Compiling…' : 'Compile and verify'}
+        </button>
+      {/if}
 
       <div class="dock-footer">
         <span class="dock-req">Needs Python 3.10+</span>
