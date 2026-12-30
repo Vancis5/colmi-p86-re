@@ -122,6 +122,11 @@ test('generated Python flasher (.pyw) passes --dry-run and rejects broken twoton
   assert.match(script, /<Alt-F4>/);
   assert.match(script, /ShutdownBlockReasonCreate/);
   assert.match(script, /SetThreadExecutionState/);
+  assert.match(script, /def scan_p86_devices\(/);
+  assert.match(script, /def check_watch_firmware\(/);
+  assert.match(script, /return_adv=True/);
+  assert.match(script, /Target: \{t\.name or 'P86'\} \(\{t\.address\}\)/);
+  assert.doesNotMatch(script, /target = matches\[0\]/);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'p86-flasher-'));
   const scriptPath = path.join(tmpDir, 'flash_store_face_0.pyw');
@@ -136,6 +141,24 @@ test('generated Python flasher (.pyw) passes --dry-run and rejects broken twoton
     assert.match(out, /WATCH SAYS SLOT 7 IS ACTIVE\./);
     assert.match(out, /DRY RUN OK:/);
     assert.match(out, /Nothing touched Bluetooth\./);
+    execFileSync(
+      'python3',
+      [
+        '-c',
+        `import importlib.machinery, importlib.util, types
+loader = importlib.machinery.SourceFileLoader('f', ${JSON.stringify(scriptPath)})
+spec = importlib.util.spec_from_loader('f', loader)
+m = importlib.util.module_from_spec(spec); loader.exec_module(m)
+d1 = types.SimpleNamespace(address='11:22:33:44:55:66')
+d2 = types.SimpleNamespace(address='AA:BB:CC:DD:EE:FF')
+d3 = types.SimpleNamespace(address='99:88:77:66:55:44')
+rows = m._filter_and_sort_p86([(d1, 'P86', -70), (d2, 'P86', -42), (d3, 'Other', -10)])
+assert [r[0].address for r in rows] == ['AA:BB:CC:DD:EE:FF', '11:22:33:44:55:66']
+assert m.format_device_row(d2, 'P86', -42) == 'P86  AA:BB:CC:DD:EE:FF   -42 dBm'
+assert m.format_device_row(d1, '', None) == 'P86  11:22:33:44:55:66     ? dBm'`,
+      ],
+      { encoding: 'utf8' },
+    );
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -273,6 +296,19 @@ test('fitDigitLayout sizes cells from widest digit across 0-9 with padding and k
   for (let d = 0; d < 10; d++) {
     const m = measureUltraWide(clamped.fontSize, String(d));
     assert.ok(m.left + m.right <= clamped.cellW - DIGIT_PAD * 2 + 0.5, `ultra-wide digit ${d} clipped`);
+  }
+
+  // Negative stacked digitGap tightens visual spacing without shrinking cells or clipping sprites
+  const tightCfg = { ...base, digitGap: -40 };
+  const tight = fitDigitLayout(tightCfg, measureChunky);
+  assert.equal(tight.fontSize, 136);
+  assert.equal(tight.cellW, layout.cellW);
+  assert.equal(tight.cellH, layout.cellH);
+  const tightXy = computeClockCoords(tightCfg, tight.cellW);
+  assert.equal(tightXy[2] - (tightXy[0] + tight.cellW), -40);
+  for (let i = 0; i < 4; i++) {
+    assert.ok(tightXy[i * 2] >= 0 && tightXy[i * 2] + tight.cellW <= SCREEN_W, `tight slot ${i} leaves screen X`);
+    assert.ok(tightXy[i * 2 + 1] >= 0 && tightXy[i * 2 + 1] + tight.cellH <= SCREEN_H, `tight slot ${i} leaves screen Y`);
   }
 });
 

@@ -888,19 +888,39 @@ async def run_dry_upload(data: bytes, on_progress=None, on_status=None, log: lis
     return len(sent), log
 
 
-async def scan_and_check_watch():
-    from bleak import BleakClient, BleakScanner
+def format_device_row(dev, name: str, rssi) -> str:
+    label = (name or "P86")[:10]
+    sig = f"{rssi:>4} dBm" if rssi is not None else "   ? dBm"
+    return f"{label}  {dev.address}  {sig}"
 
-    devices = await BleakScanner.discover(timeout=10.0)
-    exact = [d for d in devices if (d.name or "").strip().upper() == "P86"]
-    matches = exact or [d for d in devices if "P86" in (d.name or "").upper()]
+
+def _filter_and_sort_p86(items: list[tuple]) -> list[tuple]:
+    exact = [it for it in items if it[1].upper() == "P86"]
+    matches = exact or [it for it in items if "P86" in it[1].upper()]
+    matches.sort(key=lambda it: (-(it[2] if it[2] is not None else -999), it[0].address))
+    return matches
+
+
+async def scan_p86_devices():
+    from bleak import BleakScanner
+
+    found = await BleakScanner.discover(timeout=10.0, return_adv=True)
+    items = [
+        (dev, (dev.name or getattr(adv, "local_name", None) or "").strip(), getattr(adv, "rssi", None))
+        for dev, adv in found.values()
+    ]
+    matches = _filter_and_sort_p86(items)
     if not matches:
-        return None, None, "No P86 device found. Keep the watch awake and disconnect COLMI Fit."
-    target = matches[0]
+        return [], "No P86 device found. Keep the watch awake and disconnect COLMI Fit."
+    return matches, None
+
+
+async def check_watch_firmware(target) -> str:
+    from bleak import BleakClient
+
     async with BleakClient(target, timeout=20) as client:
         raw_rev = await client.read_gatt_char(SW_REV_UUID)
-        sw_rev = raw_rev.decode("utf-8", errors="replace").strip("\\x00 \\r\\n\\t")
-        return target, sw_rev, None
+        return raw_rev.decode("utf-8", errors="replace").strip("\\x00 \\r\\n\\t")
 
 
 async def live_flash(target, data: bytes, on_progress=None, on_status=None, log: list[str] | None = None) -> Path:
@@ -1100,11 +1120,13 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
         "info": None,
         "verified": False,
         "target": None,
+        "devices": [],
         "sw_rev": None,
         "fw_ok": False,
         "busy": False,
         "uploading": False,
         "log_open": False,
+        "picker_open": False,
         "error": None,
         "pct": 0.0,
         "sim_missing_bleak": simulate_missing_bleak,
@@ -1573,6 +1595,70 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
     log_text.place(x=0, y=0, width=CONTENT_W - 18, height=190)
     log_scroll.place(x=CONTENT_W - 18, y=0, width=16, height=190)
 
+    # --- Device picker overlay (reuses same 192px slot as log overlay) ---
+    picker_frame = tk.Frame(panel, bg=BORDER, highlightthickness=0, bd=0)
+    picker_inner = tk.Frame(picker_frame, bg="#0b0f16", highlightthickness=0, bd=0)
+    picker_inner.place(x=1, y=1, width=CONTENT_W - 2, height=190)
+
+    picker_title_var = tk.StringVar(value="Select watch by MAC address")
+    tk.Label(
+        picker_inner,
+        textvariable=picker_title_var,
+        bg="#0b0f16",
+        fg=TEXT,
+        font=ui_verify,
+        anchor="w",
+    ).place(x=10, y=6, width=CONTENT_W - 22, height=20)
+
+    picker_listbox = tk.Listbox(
+        picker_inner,
+        bg="#0b0f16",
+        fg=TEXT,
+        selectbackground="#23334d",
+        selectforeground=TEXT,
+        activestyle="none",
+        highlightthickness=0,
+        relief="flat",
+        bd=0,
+        font=(mono_family, -11),
+        exportselection=False,
+    )
+    picker_scroll = ttk.Scrollbar(picker_inner, command=picker_listbox.yview)
+    picker_listbox.configure(yscrollcommand=picker_scroll.set)
+    picker_listbox.place(x=6, y=30, width=CONTENT_W - 28, height=114)
+    picker_scroll.place(x=CONTENT_W - 20, y=30, width=16, height=114)
+
+    picker_btn_row = tk.Frame(picker_inner, bg="#0b0f16", highlightthickness=0, bd=0)
+    picker_btn_row.place(x=8, y=150, width=CONTENT_W - 18, height=34)
+    picker_check_btn = tk.Button(
+        picker_btn_row,
+        text="Check selected",
+        bg=PRIMARY_BG,
+        fg=PRIMARY_TEXT,
+        activebackground=PRIMARY_HOVER,
+        activeforeground=PRIMARY_TEXT,
+        disabledforeground="#5c687a",
+        font=ui_medium,
+        relief="flat",
+        bd=0,
+        cursor="hand2",
+        state="disabled",
+    )
+    picker_check_btn.place(x=0, y=0, width=196, height=32)
+    picker_cancel_btn = tk.Button(
+        picker_btn_row,
+        text="Cancel",
+        bg="#151b27",
+        fg=TEXT,
+        activebackground="#1e2636",
+        activeforeground=TEXT,
+        font=ui_medium,
+        relief="flat",
+        bd=0,
+        cursor="hand2",
+    )
+    picker_cancel_btn.place(x=204, y=0, width=99, height=32)
+
     # --- Bottom control block ---
     dry_run_var = tk.BooleanVar(value=True)
 
@@ -1660,9 +1746,23 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
         log_text.see("end")
         log_text.configure(state="disabled")
 
+    def set_picker_open(open_: bool) -> None:
+        state["picker_open"] = open_
+        if open_:
+            if state["log_open"]:
+                state["log_open"] = False
+                log_frame.place_forget()
+                log_btn_cfg(text="Show log")
+            picker_frame.place(x=PAD_X, y=100, width=CONTENT_W, height=192)
+            picker_check_btn.configure(state="normal" if picker_listbox.curselection() else "disabled")
+        else:
+            picker_frame.place_forget()
+
     def set_log_open(open_: bool) -> None:
         state["log_open"] = open_
         if open_:
+            if state["picker_open"]:
+                set_picker_open(False)
             log_frame.place(x=PAD_X, y=100, width=CONTENT_W, height=192)
             log_btn_cfg(text="Hide log")
         else:
@@ -1687,6 +1787,10 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
         elif state["error"]:
             notice_var.set(state["error"])
             notice_lbl.configure(fg=DANGER)
+        elif not is_dry and state["fw_ok"] and state["target"] is not None:
+            t = state["target"]
+            notice_var.set(f"Target: {t.name or 'P86'} ({t.address})\\nFirmware: {state['sw_rev']} (OK)")
+            notice_lbl.configure(fg=VERIFIED)
         else:
             notice_var.set("")
 
@@ -1720,13 +1824,16 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
         if state["dry_run_locked"] and not dry_run_var.get():
             dry_run_var.set(True)
             return
+        set_picker_open(False)
         if dry_run_var.get():
+            state["devices"] = []
             status_var.set("Ready, simulated watch")
             status_lbl.configure(fg=TEXT_MUTED)
             set_progress(0.0)
         else:
             state["fw_ok"] = False
             state["target"] = None
+            state["devices"] = []
             state["sw_rev"] = None
             set_progress(0.0)
             if not has_bleak(simulate_missing=state["sim_missing_bleak"]):
@@ -1734,9 +1841,56 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
                 status_lbl.configure(fg=DANGER)
                 append_log("Missing dependency: bleak. Run: python -m pip install bleak")
             else:
-                status_var.set("Click 'Scan for P86' to check firmware")
+                status_var.set("Click 'Scan for P86' to pick your watch")
                 status_lbl.configure(fg=TEXT_MUTED)
         refresh_buttons()
+
+    def _check_selected_device(_event=None) -> None:
+        if state["busy"] or dry_run_var.get():
+            return
+        sel = picker_listbox.curselection()
+        if not sel:
+            return
+        idx = int(sel[0])
+        if idx < 0 or idx >= len(state["devices"]):
+            return
+        dev, name, _rssi = state["devices"][idx]
+        label = name or "P86"
+        set_picker_open(False)
+        state["busy"] = True
+        state["error"] = None
+        state["fw_ok"] = False
+        state["target"] = dev
+        state["sw_rev"] = None
+        status_var.set(f"Checking {dev.address}...")
+        status_lbl.configure(fg=TEXT)
+        append_log(f"Checking firmware on {label} ({dev.address})...")
+        refresh_buttons()
+
+        def worker() -> None:
+            try:
+                sw_rev = asyncio.run(check_watch_firmware(dev))
+                events.put(("check_done", dev, name, sw_rev))
+            except Exception as exc:
+                events.put(("check_error", dev, name, str(exc)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _cancel_picker() -> None:
+        set_picker_open(False)
+        if not state["fw_ok"]:
+            status_var.set("Selection cancelled")
+            status_lbl.configure(fg=TEXT_MUTED)
+        refresh_buttons()
+
+    picker_listbox.bind(
+        "<<ListboxSelect>>",
+        lambda _e: picker_check_btn.configure(state="normal" if picker_listbox.curselection() else "disabled"),
+    )
+    picker_listbox.bind("<Double-Button-1>", _check_selected_device)
+    picker_listbox.bind("<Return>", _check_selected_device)
+    picker_check_btn.configure(command=_check_selected_device)
+    picker_cancel_btn.configure(command=_cancel_picker)
 
     def start_scan() -> None:
         if state["busy"] or dry_run_var.get():
@@ -1749,21 +1903,23 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
             append_log("Missing dependency: bleak. Run: python -m pip install bleak")
             refresh_buttons()
             return
+        set_picker_open(False)
         state["busy"] = True
         state["error"] = None
         state["fw_ok"] = False
         state["target"] = None
+        state["devices"] = []
         state["sw_rev"] = None
         status_var.set("Searching for P86 (10s)...")
         status_lbl.configure(fg=TEXT)
         set_progress(0.0)
-        append_log("Scanning for a P86 watch over Bluetooth...")
+        append_log("Scanning for P86 watches over Bluetooth...")
         refresh_buttons()
 
         def worker() -> None:
             try:
-                target, sw_rev, err = asyncio.run(scan_and_check_watch())
-                events.put(("scan_done", target, sw_rev, err))
+                matches, err = asyncio.run(scan_p86_devices())
+                events.put(("scan_done", matches, err))
             except Exception as exc:
                 events.put(("scan_error", str(exc)))
 
@@ -1779,9 +1935,14 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
             return
 
         prefix = "[DRY RUN - NO BLUETOOTH]\\n\\n" if is_dry else ""
+        target_line = ""
+        if not is_dry:
+            t = state["target"]
+            target_line = f"Target: {t.name or 'P86'} ({t.address})\\nFirmware: {state['sw_rev']}\\n\\n"
         warning = (
             f"{prefix}"
             f"Flash {FACE_NAME} to slot 0x07 on Colmi P86?\\n\\n"
+            f"{target_line}"
             f"Size: {info['size']:,} B ({info['chunks']} chunks), ver=0x{info['ver']:04x}\\n"
             f"CRC-16: 0x{info['crc16']:04X}\\n"
             f"SHA-256: {info['sha256'][:16]}...\\n\\n"
@@ -1858,7 +2019,7 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
                     state["checks"] = res
                     render_setup_checks()
                 elif kind == "scan_done":
-                    _, target, sw_rev, err = ev
+                    _, matches, err = ev
                     state["busy"] = False
                     if err:
                         state["error"] = err
@@ -1866,23 +2027,54 @@ def launch_gui(simulate_missing_bleak: bool = False) -> int:
                         status_lbl.configure(fg=DANGER)
                         append_log(f"SCAN ERROR: {err}")
                         set_log_open(True)
-                    elif sw_rev != EXPECTED_SW_REV:
-                        state["target"] = target
+                    else:
+                        state["devices"] = matches
+                        picker_listbox.delete(0, "end")
+                        for dev, name, rssi in matches:
+                            picker_listbox.insert("end", format_device_row(dev, name, rssi))
+                            append_log(f"Found {name or 'P86'} ({dev.address}) RSSI={rssi}")
+                        count = len(matches)
+                        picker_title_var.set(
+                            "1 P86 found — confirm MAC" if count == 1 else f"{count} P86 watches found — pick MAC"
+                        )
+                        status_var.set("Pick your watch by MAC")
+                        status_lbl.configure(fg=TEXT)
+                        set_picker_open(True)
+                        picker_listbox.focus_set()
+                    refresh_buttons()
+                elif kind == "check_done":
+                    _, dev, name, sw_rev = ev
+                    state["busy"] = False
+                    label = name or "P86"
+                    if sw_rev != EXPECTED_SW_REV:
+                        state["target"] = dev
                         state["sw_rev"] = sw_rev
                         state["fw_ok"] = False
                         state["error"] = f"Wrong firmware: {sw_rev!r} (need {EXPECTED_SW_REV})"
                         status_var.set("Wrong firmware")
                         status_lbl.configure(fg=DANGER)
-                        append_log(f"Found {target.name} ({target.address}) - WRONG FIRMWARE: {sw_rev!r}")
+                        append_log(f"Selected {label} ({dev.address}) - WRONG FIRMWARE: {sw_rev!r}")
                         set_log_open(True)
                     else:
-                        state["target"] = target
+                        state["target"] = dev
                         state["sw_rev"] = sw_rev
                         state["fw_ok"] = True
                         state["error"] = None
-                        status_var.set(f"Found {target.name} - {sw_rev}")
+                        status_var.set(f"Ready: {dev.address}")
                         status_lbl.configure(fg=VERIFIED)
-                        append_log(f"Found {target.name} ({target.address}) - 0x2A28 = {sw_rev!r} (OK)")
+                        append_log(f"Selected {label} ({dev.address}) - 0x2A28 = {sw_rev!r} (OK)")
+                    refresh_buttons()
+                elif kind == "check_error":
+                    _, dev, name, msg = ev
+                    state["busy"] = False
+                    state["target"] = None
+                    state["fw_ok"] = False
+                    state["error"] = msg
+                    status_var.set("Firmware check failed")
+                    status_lbl.configure(fg=DANGER)
+                    append_log(f"CHECK ERROR ({name or 'P86'} {dev.address}): {msg}")
+                    set_log_open(True)
+                    messagebox.showerror("Check failed", msg)
                     refresh_buttons()
                 elif kind == "scan_error":
                     _, msg = ev
