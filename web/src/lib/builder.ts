@@ -10,8 +10,16 @@ export const PREV_H = 243;
 export const DIGIT_PAD = 4;
 
 export type FaceMode = 'digital' | 'weekday' | 'telemetry' | 'analog' | 'animated';
+export type ClockLayout = 'stacked' | 'inline';
 export type HandStyle = 'baton' | 'blade' | 'needle';
 export type BatteryStyle = 'none' | 'pill' | 'bar';
+
+export const INLINE_COLON_W = 16;
+export const INLINE_DIGIT_PAD = 1;
+
+export function getInlineColonGap(colonGap?: number): number {
+  return Math.max(0, Math.min(80, colonGap ?? INLINE_COLON_W));
+}
 
 export interface CustomHandLayer {
   handId: number;
@@ -34,17 +42,30 @@ export interface TwoToneConfig {
   bgSaturation?: number;
   bgBlur?: number;
   bgVignette?: number;
+  bgFadeTop?: boolean;
+  bgFadeBottom?: boolean;
+  bgFadeLeft?: boolean;
+  bgFadeRight?: boolean;
+  bgFadeIntensity?: number;
+  bgFadeLength?: number;
+  textShadow?: number;
   fontFamily: string;
   fontWeight: number;
   fontSize: number;
   hourColor: string;
   minColor: string;
+  colonColor?: string;
   digitW: number;
   digitH: number;
+  clockLayout?: ClockLayout;
   timeX?: number;
   hourY: number;
   minY: number;
   digitGap: number;
+  colonGap?: number;
+  colonSize?: number;
+  colonOffsetX?: number;
+  colonOffsetY?: number;
 }
 
 export interface StudioConfig extends TwoToneConfig {
@@ -173,6 +194,16 @@ function buildContrastLut(contrast: number): Uint8Array {
   return lut;
 }
 
+function applyShadow(ctx: CanvasRenderingContext2D, cfg: Partial<TwoToneConfig & StudioConfig>) {
+  const amt = Math.max(0, Math.min(100, cfg.textShadow ?? 0));
+  if (amt <= 0) return;
+  const t = amt / 100;
+  ctx.shadowColor = `rgba(0, 0, 0, ${(0.25 + t * 0.65).toFixed(3)})`;
+  ctx.shadowBlur = Math.round(2 + t * 14);
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = Math.round(1 + t * 4);
+}
+
 export function drawBackground(ctx: CanvasRenderingContext2D, cfg: TwoToneConfig & Partial<StudioConfig>, w: number, h: number) {
   ctx.fillStyle = cfg.bgColor;
   ctx.fillRect(0, 0, w, h);
@@ -235,12 +266,60 @@ export function drawBackground(ctx: CanvasRenderingContext2D, cfg: TwoToneConfig
       ctx.fillRect(-w / 2, -w / 2, w, w);
       ctx.restore();
     }
+
+    // Directional edge shadow linear gradients to frame background photos
+    const fadeAmt = Math.max(0, Math.min(100, cfg.bgFadeIntensity ?? 0));
+    if (fadeAmt > 0 && (cfg.bgFadeTop || cfg.bgFadeBottom || cfg.bgFadeLeft || cfg.bgFadeRight)) {
+      const a = (fadeAmt / 100) * 0.92;
+      const frac = Math.max(0.05, Math.min(1, (cfg.bgFadeLength ?? 35) / 100));
+      const drawEdge = (x0: number, y0: number, x1: number, y1: number) => {
+        const g = ctx.createLinearGradient(x0, y0, x1, y1);
+        g.addColorStop(0, `rgba(0,0,0,${a.toFixed(3)})`);
+        g.addColorStop(0.5, `rgba(0,0,0,${(a * 0.35).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+      };
+      ctx.save();
+      if (cfg.bgFadeTop) drawEdge(0, 0, 0, h * frac);
+      if (cfg.bgFadeBottom) drawEdge(0, h, 0, h * (1 - frac));
+      if (cfg.bgFadeLeft) drawEdge(0, 0, w * frac, 0);
+      if (cfg.bgFadeRight) drawEdge(w, 0, w * (1 - frac), 0);
+      ctx.restore();
+    }
   }
   if (cfg.mode === 'analog') {
     drawAnalogDial(ctx, cfg as StudioConfig, w, h);
-  } else if (cfg.mode === 'telemetry') {
-    drawTelemetryIcons(ctx, cfg as StudioConfig);
+  } else {
+    if (cfg.clockLayout === 'inline') {
+      drawInlineColon(ctx, cfg);
+    }
+    if (cfg.mode === 'telemetry') {
+      drawTelemetryIcons(ctx, cfg as StudioConfig);
+    }
   }
+}
+
+function drawInlineColon(ctx: CanvasRenderingContext2D, cfg: TwoToneConfig) {
+  const layout = computeDigitLayout(cfg);
+  const xy = computeClockCoords(cfg, layout.cellW);
+  const colonGap = getInlineColonGap(cfg.colonGap);
+  const colonScale = Math.max(0.25, Math.min(2, (cfg.colonSize ?? 100) / 100));
+  const colonFontSize = Math.max(8, Math.round(layout.fontSize * colonScale));
+  const cx = xy[2] + layout.cellW + colonGap / 2 + (cfg.colonOffsetX ?? 0);
+  ctx.save();
+  applyShadow(ctx, cfg);
+  ctx.fillStyle = cfg.colonColor || cfg.hourColor;
+  ctx.font = `${cfg.fontWeight} ${colonFontSize}px ${cfg.fontFamily}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  const m = ctx.measureText(':');
+  const asc = m.actualBoundingBoxAscent || colonFontSize * 0.55;
+  const desc = m.actualBoundingBoxDescent || 0;
+  const dx = ((m.actualBoundingBoxLeft || 0) - (m.actualBoundingBoxRight || 0)) / 2;
+  const cy = xy[1] + layout.cellH / 2 + (asc - desc) / 2 + (cfg.colonOffsetY ?? 0);
+  ctx.fillText(':', cx + dx, cy);
+  ctx.restore();
 }
 
 function drawTelemetryIcons(ctx: CanvasRenderingContext2D, cfg: StudioConfig) {
@@ -248,6 +327,7 @@ function drawTelemetryIcons(ctx: CanvasRenderingContext2D, cfg: StudioConfig) {
   const gap = cfg.statIconGap ?? 6;
   const drawIcon = (cx: number, bottomY: number, drawPath: () => void) => {
     ctx.save();
+    applyShadow(ctx, cfg);
     ctx.translate(cx - sz / 2, bottomY - sz);
     ctx.scale(sz / 24, sz / 24);
     ctx.fillStyle = cfg.statColor;
@@ -285,6 +365,7 @@ function drawAnalogDial(ctx: CanvasRenderingContext2D, cfg: StudioConfig, w: num
   const ox = cfg.dialOffsetX ?? 0;
   const oy = cfg.dialOffsetY ?? 0;
   ctx.save();
+  applyShadow(ctx, cfg);
   ctx.globalAlpha = Math.max(0, Math.min(1, (cfg.dialOpacity ?? 100) / 100));
   ctx.fillStyle = cfg.dialColor;
   ctx.strokeStyle = cfg.dialColor;
@@ -329,9 +410,18 @@ function drawAnalogDial(ctx: CanvasRenderingContext2D, cfg: StudioConfig, w: num
 }
 
 export function computeClockCoords(
-  cfg: Pick<TwoToneConfig, 'digitW' | 'digitGap' | 'hourY' | 'minY' | 'timeX'>,
+  cfg: Pick<TwoToneConfig, 'digitW' | 'digitGap' | 'colonGap' | 'hourY' | 'minY' | 'timeX' | 'clockLayout'>,
   cellW = cfg.digitW,
 ): [number, number, number, number, number, number, number, number] {
+  if (cfg.clockLayout === 'inline') {
+    const colonGap = getInlineColonGap(cfg.colonGap);
+    const rowW = cellW * 4 + cfg.digitGap * 2 + colonGap;
+    const x1 = Math.max(0, Math.min(SCREEN_W - rowW, Math.round((SCREEN_W - rowW) / 2) + (cfg.timeX ?? 0)));
+    const x2 = x1 + cellW + cfg.digitGap;
+    const x3 = x2 + cellW + colonGap;
+    const x4 = x3 + cellW + cfg.digitGap;
+    return [x1, cfg.hourY, x2, cfg.hourY, x3, cfg.hourY, x4, cfg.hourY];
+  }
   const pairW = cellW * 2 + cfg.digitGap;
   const x1 = Math.max(0, Math.min(SCREEN_W - pairW, Math.round((SCREEN_W - pairW) / 2) + (cfg.timeX ?? 0)));
   const x2 = x1 + cellW + cfg.digitGap;
@@ -339,11 +429,18 @@ export function computeClockCoords(
 }
 
 export function fitDigitLayout(
-  cfg: Pick<TwoToneConfig, 'fontSize' | 'digitW' | 'digitH' | 'digitGap' | 'hourY' | 'minY'>,
+  cfg: Pick<TwoToneConfig, 'fontSize' | 'digitW' | 'digitH' | 'digitGap' | 'colonGap' | 'hourY' | 'minY' | 'clockLayout'>,
   measureDigit: (fontSize: number, ch: string) => DigitMetrics,
 ): DigitLayout {
-  const maxCellW = Math.max(16, Math.floor((SCREEN_W - cfg.digitGap) / 2));
-  const maxCellH = Math.max(16, SCREEN_H - Math.max(cfg.hourY, cfg.minY));
+  const inline = cfg.clockLayout === 'inline';
+  const pad = inline ? INLINE_DIGIT_PAD : DIGIT_PAD;
+  const colonGap = inline ? getInlineColonGap(cfg.colonGap) : 0;
+  const maxCellW = inline
+    ? Math.max(16, Math.floor((SCREEN_W - cfg.digitGap * 2 - colonGap) / 4))
+    : Math.max(16, Math.floor((SCREEN_W - cfg.digitGap) / 2));
+  const maxCellH = inline
+    ? Math.max(16, SCREEN_H - cfg.hourY)
+    : Math.max(16, SCREEN_H - Math.max(cfg.hourY, cfg.minY));
 
   const measureAll = (size: number) => {
     let maxW = 0;
@@ -360,10 +457,14 @@ export function fitDigitLayout(
 
   let size = cfg.fontSize;
   let box = measureAll(size);
-  const cellW = Math.min(maxCellW, Math.max(cfg.digitW, Math.ceil(box.maxW) + DIGIT_PAD * 2));
-  const cellH = Math.min(maxCellH, Math.max(cfg.digitH, Math.ceil(box.maxH) + DIGIT_PAD * 2));
-  const availW = Math.max(1, cellW - DIGIT_PAD * 2);
-  const availH = Math.max(1, cellH - DIGIT_PAD * 2);
+  const cellW = inline
+    ? Math.min(maxCellW, Math.max(16, cfg.digitW))
+    : Math.min(maxCellW, Math.max(cfg.digitW, Math.ceil(box.maxW) + pad * 2));
+  const cellH = inline
+    ? Math.min(maxCellH, Math.max(16, cfg.digitH))
+    : Math.min(maxCellH, Math.max(cfg.digitH, Math.ceil(box.maxH) + pad * 2));
+  const availW = Math.max(1, cellW - pad * 2);
+  const availH = Math.max(1, cellH - pad * 2);
 
   if (box.maxW > availW || box.maxH > availH) {
     const scale = Math.min(
@@ -401,6 +502,7 @@ function computeDigitLayout(cfg: TwoToneConfig): DigitLayout {
 function renderDigitCanvas(digit: string, color: string, cfg: TwoToneConfig, layout: DigitLayout): HTMLCanvasElement {
   const [c, ctx] = makeCanvas(layout.cellW, layout.cellH);
   ctx.clearRect(0, 0, layout.cellW, layout.cellH);
+  applyShadow(ctx, cfg);
   ctx.fillStyle = color;
   const m = measureCanvasDigit(ctx, cfg, layout.fontSize, digit);
   const x = layout.cellW / 2 + (m.left - m.right) / 2;
@@ -417,6 +519,7 @@ function renderDigitSprite(digit: number, color: string, cfg: TwoToneConfig, lay
 function renderSimpleDigitSprite(digit: number, color: string, w: number, h: number, fontSize: number, cfg: StudioConfig): RawSprite {
   const [c, ctx] = makeCanvas(w, h);
   ctx.clearRect(0, 0, w, h);
+  applyShadow(ctx, cfg);
   ctx.fillStyle = color;
   ctx.font = `600 ${fontSize}px ${cfg.fontFamily}`;
   ctx.textAlign = 'center';
@@ -434,6 +537,7 @@ function renderWeekdaySprites(cfg: StudioConfig): { x: number; y: number; sprite
   const sprites = labels.map((text) => {
     const [c, ctx] = makeCanvas(w, h);
     ctx.clearRect(0, 0, w, h);
+    applyShadow(ctx, cfg);
     ctx.fillStyle = cfg.weekdayColor;
     ctx.font = `600 ${cfg.weekdaySize}px ${cfg.fontFamily}`;
     ctx.textAlign = 'center';
@@ -688,6 +792,8 @@ export function renderMockFrame(
 
   if (mode === 'weekday' || mode === 'telemetry' || mode === 'animated') {
     const sc = cfg as StudioConfig;
+    ctx.save();
+    applyShadow(ctx, sc);
     ctx.fillStyle = sc.weekdayColor;
     ctx.font = `600 ${sc.weekdaySize}px ${sc.fontFamily}`;
     ctx.textAlign = 'center';
@@ -696,6 +802,7 @@ export function renderMockFrame(
     const h = Math.max(24, Math.round(sc.weekdaySize * 1.35));
     const wx = Math.max(0, Math.min(SCREEN_W - w, Math.round((SCREEN_W - w) / 2) + (sc.weekdayX ?? 0)));
     ctx.fillText(sc.weekdayFull ? DAYS_FULL[weekdayIdx] : DAYS_SHORT[weekdayIdx], wx + w / 2, sc.weekdayY + h / 2);
+    ctx.restore();
   }
 
   const resolved = layout ?? computeDigitLayout(cfg);
@@ -712,12 +819,15 @@ export function renderMockFrame(
     if (bat) {
       drawBatteryFrame(ctx, bat.x, bat.y, bat.w, bat.h, bat.style, sc.batteryColor || sc.statColor, 7);
     }
+    ctx.save();
+    applyShadow(ctx, sc);
     ctx.fillStyle = sc.statColor;
     ctx.font = `600 ${sc.statSize}px ${sc.fontFamily}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.fillText('8420', sc.stepsX, sc.stepsY);
     ctx.fillText('312', sc.calX, sc.calY);
+    ctx.restore();
   }
 }
 

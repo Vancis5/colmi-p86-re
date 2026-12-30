@@ -149,7 +149,7 @@
     return null;
   }
 
-  type ColorKey = 'hourColor' | 'minColor' | 'bgColor' | 'weekdayColor' | 'statColor' | 'dialColor' | 'hourHandColor' | 'minHandColor' | 'secHandColor' | 'centerDotColor' | 'animAccent';
+  type ColorKey = 'hourColor' | 'minColor' | 'colonColor' | 'bgColor' | 'weekdayColor' | 'statColor' | 'dialColor' | 'hourHandColor' | 'minHandColor' | 'secHandColor' | 'centerDotColor' | 'animAccent';
 
   function onHexInput(key: ColorKey, e: Event) {
     const v = normalizeHex((e.currentTarget as HTMLInputElement).value);
@@ -288,17 +288,30 @@
     bgSaturation: 100,
     bgBlur: 0,
     bgVignette: 0,
+    bgFadeTop: false,
+    bgFadeBottom: false,
+    bgFadeLeft: false,
+    bgFadeRight: false,
+    bgFadeIntensity: 0,
+    bgFadeLength: 35,
+    textShadow: 0,
     fontFamily: '"Unbounded", sans-serif',
     fontWeight: 700,
     fontSize: 136,
     hourColor: '#f4f4f5',
     minColor: '#f59e0b',
+    colonColor: '#f4f4f5',
     digitW: 136,
     digitH: 144,
+    clockLayout: 'stacked',
     timeX: 0,
     hourY: 92,
     minY: 226,
     digitGap: 14,
+    colonGap: 16,
+    colonSize: 100,
+    colonOffsetX: 0,
+    colonOffsetY: 0,
     weekdayColor: '#a1a1aa',
     weekdaySize: 24,
     weekdayX: 0,
@@ -341,16 +354,16 @@
     animSize: 120,
   });
 
-  type SidebarTab = 'style' | 'layout' | 'image';
+  type SidebarTab = 'style' | 'layout' | 'image' | 'presets';
   const TABS: Array<{ id: SidebarTab; label: string }> = [
     { id: 'style', label: 'Style' },
     { id: 'layout', label: 'Layout' },
     { id: 'image', label: 'Image' },
+    { id: 'presets', label: 'Presets' },
   ];
 
   let activeTab = $state<SidebarTab>('style');
   let activePreset = $state<string | null>(null);
-  let presetMenuOpen = $state(false);
   let selectedFont = $state('Unbounded');
   let fontMenuOpen = $state(false);
   let fontLoading = $state(false);
@@ -400,7 +413,6 @@
   let canvasEl: HTMLCanvasElement;
   let dotsEl: HTMLCanvasElement;
   let ddEl: HTMLDivElement;
-  let presetDdEl: HTMLDivElement;
   let tabEls = $state<Partial<Record<SidebarTab, HTMLButtonElement>>>({});
 
   function onTabKeydown(e: KeyboardEvent) {
@@ -507,23 +519,174 @@
     return `${(((val - min) / (max - min)) * 100).toFixed(2)}%`;
   }
 
-  function markDirty() {
+  const MAX_HISTORY = 50;
+
+  type HistoryEntry = {
+    cfg: StudioConfig;
+    activePreset: string | null;
+    selectedFont: string;
+    customFontLabel: string | null;
+    customFontAsset: CustomFontAsset | null;
+    bgImageDataUrl: string | null;
+    animFrameDataUrls: string[];
+    selectedOfficialHandSet: string;
+  };
+
+  function captureSnapshot(): HistoryEntry {
+    return {
+      cfg: {
+        ...cfg,
+        animFrames: [...cfg.animFrames],
+        customHands: cfg.customHands ? [...cfg.customHands] : cfg.customHands,
+      },
+      activePreset,
+      selectedFont,
+      customFontLabel,
+      customFontAsset: customFontAsset ? { ...customFontAsset } : null,
+      bgImageDataUrl,
+      animFrameDataUrls: [...animFrameDataUrls],
+      selectedOfficialHandSet,
+    };
+  }
+
+  function snapshotKey(entry: HistoryEntry): string {
+    return JSON.stringify({
+      cfg: {
+        ...entry.cfg,
+        bgImage: entry.cfg.bgImage ? entry.bgImageDataUrl ?? 'img' : null,
+        animFrames: entry.cfg.animFrames.length,
+        customHands: entry.selectedOfficialHandSet,
+      },
+      activePreset: entry.activePreset,
+      selectedFont: entry.selectedFont,
+      customFontLabel: entry.customFontLabel,
+      animFrameDataUrls: entry.animFrameDataUrls,
+      selectedOfficialHandSet: entry.selectedOfficialHandSet,
+    });
+  }
+
+  let past = $state<HistoryEntry[]>([]);
+  let future = $state<HistoryEntry[]>([]);
+  let lastCommitted: HistoryEntry = captureSnapshot();
+  let pendingUndoBase: HistoryEntry | null = null;
+  let historyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function commitHistory() {
+    if (historyTimer !== null) {
+      clearTimeout(historyTimer);
+      historyTimer = null;
+    }
+    if (!pendingUndoBase) return;
+    const snap = captureSnapshot();
+    if (snapshotKey(snap) !== snapshotKey(pendingUndoBase)) {
+      past = [...past.slice(-(MAX_HISTORY - 1)), pendingUndoBase];
+      future = [];
+    }
+    lastCommitted = snap;
+    pendingUndoBase = null;
+  }
+
+  function scheduleHistory() {
+    if (!pendingUndoBase) pendingUndoBase = lastCommitted;
+    if (historyTimer !== null) clearTimeout(historyTimer);
+    historyTimer = setTimeout(commitHistory, 300);
+  }
+
+  function restoreSnapshot(snap: HistoryEntry) {
+    inspectResult = null;
+    inspectError = null;
+    Object.assign(cfg, {
+      ...snap.cfg,
+      animFrames: [...snap.cfg.animFrames],
+      customHands: snap.cfg.customHands ? [...snap.cfg.customHands] : snap.cfg.customHands,
+    });
+    activePreset = snap.activePreset;
+    selectedFont = snap.selectedFont;
+    customFontLabel = snap.customFontLabel;
+    customFontAsset = snap.customFontAsset ? { ...snap.customFontAsset } : null;
+    bgImageDataUrl = snap.bgImageDataUrl;
+    animFrameDataUrls = [...snap.animFrameDataUrls];
+    selectedOfficialHandSet = snap.selectedOfficialHandSet;
+    lastCommitted = captureSnapshot();
+    markDirty(false);
+  }
+
+  let canUndo = $derived(past.length > 0 || pendingUndoBase !== null);
+  let canRedo = $derived(future.length > 0);
+
+  function undo() {
+    if (historyTimer !== null) {
+      clearTimeout(historyTimer);
+      historyTimer = null;
+    }
+    if (pendingUndoBase) {
+      const current = captureSnapshot();
+      const base = pendingUndoBase;
+      pendingUndoBase = null;
+      if (snapshotKey(current) !== snapshotKey(base)) {
+        future = [...future, current];
+        restoreSnapshot(base);
+        return;
+      }
+    }
+    if (!past.length) return;
+    const prev = past[past.length - 1];
+    past = past.slice(0, -1);
+    future = [...future, captureSnapshot()];
+    restoreSnapshot(prev);
+  }
+
+  function redo() {
+    if (!future.length) return;
+    if (historyTimer !== null) {
+      clearTimeout(historyTimer);
+      historyTimer = null;
+    }
+    pendingUndoBase = null;
+    const next = future[future.length - 1];
+    future = future.slice(0, -1);
+    past = [...past, captureSnapshot()];
+    restoreSnapshot(next);
+  }
+
+  function markDirty(record = true) {
     buildCoord.invalidate();
     activeBuildToken++;
     building = false;
     buildDirty = true;
     buildError = null;
     notice = null;
+    if (record) scheduleHistory();
+  }
+
+  function renderPresetThumb(name: string) {
+    return (canvas: HTMLCanvasElement) => {
+      const draw = () => {
+        const presetCfg: StudioConfig = {
+          ...cfg,
+          bgImage: null,
+          animFrames: [],
+          customHands: null,
+          clockLayout: 'stacked',
+          timeX: 0,
+          ...PRESETS[name],
+        };
+        renderMockFrame(canvas, presetCfg, '1009', undefined, 0, 35, 3);
+      };
+      draw();
+      document.fonts?.ready.then(draw);
+    };
   }
 
   function applyPreset(name: string) {
     activePreset = name;
-    presetMenuOpen = false;
     inspectResult = null;
     inspectError = null;
     selectedFont = '';
     customFontLabel = null;
     customFontAsset = null;
+    cfg.clockLayout = 'stacked';
+    cfg.timeX = 0;
     Object.assign(cfg, PRESETS[name]);
     markDirty();
   }
@@ -545,7 +708,7 @@
     fontLoading = true;
     await ensureGoogleFont(font);
     try {
-      await document.fonts.load(`${font.weight} 120px "${font.name}"`, '0123456789');
+      await document.fonts.load(`${font.weight} 120px "${font.name}"`, '0123456789:');
     } catch {
       // Fall back silently if offline.
     }
@@ -556,6 +719,7 @@
   }
 
   function applyModeLayoutDefaults(mode: FaceMode) {
+    cfg.clockLayout = 'stacked';
     cfg.timeX = 0;
     cfg.weekdayX = 0;
     cfg.digitGap = 14;
@@ -619,6 +783,23 @@
     }
   }
 
+  function setClockLayout(layout: 'stacked' | 'inline') {
+    if ((cfg.clockLayout ?? 'stacked') === layout) return;
+    if (layout === 'inline') {
+      cfg.clockLayout = 'inline';
+      cfg.timeX = 0;
+      cfg.fontSize = 76;
+      cfg.digitW = 68;
+      cfg.digitH = 88;
+      cfg.digitGap = 0;
+      cfg.colonGap = 16;
+      cfg.hourY = 326;
+    } else {
+      applyModeLayoutDefaults(cfg.mode);
+    }
+    markEdited();
+  }
+
   function centerLayout() {
     cfg.timeX = 0;
     cfg.weekdayX = 0;
@@ -633,15 +814,21 @@
   function getSliderDefault(label: string): number | null {
     const m = cfg.mode;
     const byMode = <T,>(d: T, w: T, t: T, a: T) => (m === 'digital' ? d : m === 'weekday' ? w : m === 'telemetry' ? t : a);
+    const inline = cfg.clockLayout === 'inline';
     const map: Record<string, number> = {
       'Time X': 0,
-      'Font size': byMode(136, 120, 112, 96),
-      'Digit gap': 14,
+      'Font size': inline ? 76 : byMode(136, 120, 112, 96),
+      'Digit gap': inline ? 0 : 14,
+      'Colon gap': 16,
+      'Colon size': 100,
+      'Colon X': 0,
+      'Colon Y': 0,
       'Line gap': byMode(134, 162, 130, 112),
       'Hours Y': byMode(92, 86, 78, 204),
+      'Time Y': 326,
       'Minutes Y': byMode(226, 248, 208, 316),
-      'Digit cell width': byMode(136, 94, 88, 76),
-      'Digit cell height': byMode(144, 130, 120, 104),
+      'Digit cell width': inline ? 68 : byMode(136, 94, 88, 76),
+      'Digit cell height': inline ? 88 : byMode(144, 130, 120, 104),
       'Weekday size': 24,
       'Weekday X': 0,
       'Weekday Y': byMode(24, 30, 26, 160),
@@ -672,6 +859,9 @@
       'Contrast': 0,
       'Saturation': 100,
       'Blur': 0,
+      'Shadow': 0,
+      'Intensity': 0,
+      'Fade length': 35,
     };
     return label in map ? map[label] : null;
   }
@@ -796,17 +986,30 @@
       cfg.bgSaturation,
       cfg.bgBlur,
       cfg.bgVignette,
+      cfg.bgFadeTop,
+      cfg.bgFadeBottom,
+      cfg.bgFadeLeft,
+      cfg.bgFadeRight,
+      cfg.bgFadeIntensity,
+      cfg.bgFadeLength,
+      cfg.textShadow,
       cfg.fontFamily,
       cfg.fontWeight,
       cfg.fontSize,
       cfg.hourColor,
       cfg.minColor,
+      cfg.colonColor,
       cfg.digitW,
       cfg.digitH,
+      cfg.clockLayout,
       cfg.timeX,
       cfg.hourY,
       cfg.minY,
       cfg.digitGap,
+      cfg.colonGap,
+      cfg.colonSize,
+      cfg.colonOffsetX,
+      cfg.colonOffsetY,
       cfg.weekdayColor,
       cfg.weekdaySize,
       cfg.weekdayX,
@@ -932,6 +1135,12 @@
     cfg.bgSaturation = 100;
     cfg.bgBlur = 0;
     cfg.bgVignette = 0;
+    cfg.bgFadeTop = false;
+    cfg.bgFadeBottom = false;
+    cfg.bgFadeLeft = false;
+    cfg.bgFadeRight = false;
+    cfg.bgFadeIntensity = 0;
+    cfg.bgFadeLength = 35;
     markDirty();
   }
 
@@ -1045,7 +1254,7 @@
         if (gf) {
           await ensureGoogleFont(gf);
           try {
-            await document.fonts.load(`${proj.config.fontWeight} 120px "${gf.name}"`, '0123456789');
+            await document.fonts.load(`${proj.config.fontWeight} 120px "${gf.name}"`, '0123456789:');
           } catch {
             // Fall back silently if offline.
           }
@@ -1325,15 +1534,25 @@
       if (fontMenuOpen && ddEl && !ddEl.contains(e.target as Node)) {
         fontMenuOpen = false;
       }
-      if (presetMenuOpen && presetDdEl && !presetDdEl.contains(e.target as Node)) {
-        presetMenuOpen = false;
-      }
     };
     const onDocKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (fontMenuOpen) fontMenuOpen = false;
-        if (presetMenuOpen) presetMenuOpen = false;
+        return;
       }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'z') return;
+      if (replaceDialog?.open) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.isContentEditable ||
+        target?.tagName === 'TEXTAREA' ||
+        (target instanceof HTMLInputElement && (target.type === 'text' || target.type === 'number' || target.type === 'search'))
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (e.shiftKey) redo();
+      else undo();
     };
     document.addEventListener('click', onDocClick);
     document.addEventListener('keydown', onDocKey);
@@ -1361,7 +1580,7 @@
     const fallbackTimer = setTimeout(liftCurtain, 3000);
     (async () => {
       try {
-        await document.fonts?.load('700 136px "Unbounded"', '0123456789');
+        await document.fonts?.load('700 136px "Unbounded"', '0123456789:');
         await document.fonts?.ready;
         loadedFonts.add('Unbounded:700');
       } catch {
@@ -1374,6 +1593,7 @@
 
     return () => {
       clearTimeout(fallbackTimer);
+      if (historyTimer !== null) clearTimeout(historyTimer);
       ro.disconnect();
       if (dotRaf) cancelAnimationFrame(dotRaf);
       document.removeEventListener('click', onDocClick);
@@ -1413,32 +1633,67 @@
       </div>
     </div>
 
-    <div class="row time-row" role="group" aria-label="Preview time">
-      {#each ['1234', '1009', '0856', '2359'] as t}
+    <div class="stage-bar" role="toolbar" aria-label="Stage controls">
+      <div class="stage-bar-group" role="group" aria-label="History">
         <button
           type="button"
-          class="btn font-mono"
-          aria-pressed={!liveTime && mockTime === t}
+          class="btn bar-icon-btn"
+          title="Undo (Ctrl+Z)"
+          aria-label="Undo"
+          aria-keyshortcuts="Control+Z Meta+Z"
+          disabled={!canUndo}
+          onclick={undo}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 14 4 9l5-5" />
+            <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="btn bar-icon-btn"
+          title="Redo (Ctrl+Shift+Z)"
+          aria-label="Redo"
+          aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
+          disabled={!canRedo}
+          onclick={redo}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m15 14 5-5-5-5" />
+            <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13" />
+          </svg>
+        </button>
+      </div>
+
+      <span class="stage-bar-sep" aria-hidden="true"></span>
+
+      <div class="stage-bar-group time-group" role="group" aria-label="Preview time">
+        {#each ['1234', '1009', '0856', '2359'] as t}
+          <button
+            type="button"
+            class="btn bar-time-btn font-mono"
+            aria-pressed={!liveTime && mockTime === t}
+            onclick={() => {
+              liveTime = false;
+              mockTime = t;
+              mockWeekday = 3;
+            }}
+          >
+            {t.slice(0, 2)}:{t.slice(2)}
+          </button>
+        {/each}
+        <button
+          type="button"
+          class="btn bar-time-btn font-mono"
+          aria-pressed={liveTime}
           onclick={() => {
-            liveTime = false;
-            mockTime = t;
-            mockWeekday = 3;
+            liveTime = true;
+            syncLiveClock();
           }}
         >
-          {t.slice(0, 2)}:{t.slice(2)}
+          Live
         </button>
-      {/each}
-      <button
-        type="button"
-        class="btn font-mono"
-        aria-pressed={liveTime}
-        onclick={() => {
-          liveTime = true;
-          syncLiveClock();
-        }}
-      >
-        Live
-      </button>
+      </div>
     </div>
   </section>
 
@@ -1526,60 +1781,6 @@
           hidden={activeTab !== 'style' ? true : undefined}
         >
           <div class="panel tab-panel-body">
-            <!-- Preset -->
-            <div class="section-group">
-              <h2>Preset</h2>
-              <div class="dd" bind:this={presetDdEl}>
-                <button
-                  type="button"
-                  class="btn trig"
-                  aria-haspopup="listbox"
-                  aria-expanded={presetMenuOpen}
-                  onclick={() => {
-                    presetMenuOpen = !presetMenuOpen;
-                    if (presetMenuOpen) fontMenuOpen = false;
-                  }}
-                >
-                  <span class="trig-label">{activePreset ?? 'Custom'}</span>
-                  <span class="chev" aria-hidden="true">▾</span>
-                </button>
-
-                {#if presetMenuOpen}
-                  <div class="ov menu" {@attach overlayScroll} role="listbox" aria-label="Presets">
-                    <div class="sc">
-                      {#each Object.keys(PRESETS) as name}
-                        <button
-                          type="button"
-                          class="menu-opt"
-                          role="option"
-                          aria-selected={activePreset === name}
-                          onclick={() => applyPreset(name)}
-                        >
-                          <span>{name}</span>
-                          {#if activePreset === name}
-                            <svg
-                              width="15"
-                              height="15"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              stroke-width="2.2"
-                              stroke-linecap="round"
-                              stroke-linejoin="round"
-                              aria-hidden="true"
-                            >
-                              <path d="M20 6 9 17l-5-5" />
-                            </svg>
-                          {/if}
-                        </button>
-                      {/each}
-                    </div>
-                    <i class="thumb" aria-hidden="true"></i>
-                  </div>
-                {/if}
-              </div>
-            </div>
-
             <!-- Colors -->
             <div class="section-group">
               <h2>Colors</h2>
@@ -1620,6 +1821,7 @@
                   {#each [
                     ['hourColor', 'Hours'],
                     ['minColor', 'Minutes'],
+                    ...(cfg.clockLayout === 'inline' ? [['colonColor', 'Colon']] : []),
                     ['bgColor', 'Background'],
                     ...(cfg.mode !== 'digital' ? [['weekdayColor', 'Weekday']] : []),
                     ...(cfg.mode === 'telemetry' ? [['statColor', 'Stats']] : []),
@@ -1669,7 +1871,6 @@
                     aria-expanded={fontMenuOpen}
                     onclick={() => {
                       fontMenuOpen = !fontMenuOpen;
-                      if (fontMenuOpen) presetMenuOpen = false;
                     }}
                   >
                     <span
@@ -1726,6 +1927,24 @@
                   <input type="file" accept=".ttf,.otf,.woff2" onchange={onFontUpload} class="hidden" />
                 </label>
               </div>
+            </div>
+
+            <!-- Depth / shadow -->
+            <div class="section-group">
+              <label class="slider-field">
+                <span class="slider-label">Shadow</span>
+                <span class="slider-val">{cfg.textShadow ?? 0}%</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  bind:value={cfg.textShadow}
+                  oninput={markEdited}
+                  style="--slider-progress: {pct(cfg.textShadow ?? 0, 0, 100)}"
+                  class="range-slider"
+                />
+              </label>
             </div>
           </div>
         </div>
@@ -1904,6 +2123,28 @@
                 </div>
               {/if}
 
+              <div class="toggle-row">
+                <span>Clock layout</span>
+                <div class="mode-seg" role="group" aria-label="Clock layout" style="width: auto">
+                  <button
+                    type="button"
+                    class="mode-seg-btn"
+                    aria-pressed={(cfg.clockLayout ?? 'stacked') === 'stacked'}
+                    onclick={() => setClockLayout('stacked')}
+                  >
+                    Stacked
+                  </button>
+                  <button
+                    type="button"
+                    class="mode-seg-btn"
+                    aria-pressed={cfg.clockLayout === 'inline'}
+                    onclick={() => setClockLayout('inline')}
+                  >
+                    Inline
+                  </button>
+                </div>
+              </div>
+
               <div class="grid-2">
                 <label class="slider-field">
                   <span class="slider-label">Time X</span>
@@ -1924,11 +2165,11 @@
                   <span class="slider-val">{cfg.fontSize} px</span>
                   <input
                     type="range"
-                    min="72"
-                    max="160"
+                    min={cfg.clockLayout === 'inline' ? 40 : 72}
+                    max={cfg.clockLayout === 'inline' ? 110 : 160}
                     bind:value={cfg.fontSize}
                     oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.fontSize, 72, 160)}"
+                    style="--slider-progress: {pct(cfg.fontSize, cfg.clockLayout === 'inline' ? 40 : 72, cfg.clockLayout === 'inline' ? 110 : 160)}"
                     class="range-slider"
                   />
                 </label>
@@ -1938,71 +2179,143 @@
                   <span class="slider-val">{cfg.digitGap} px</span>
                   <input
                     type="range"
-                    min="0"
+                    min={cfg.clockLayout === 'inline' ? -16 : 0}
                     max="40"
                     bind:value={cfg.digitGap}
                     oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.digitGap, 0, 40)}"
+                    style="--slider-progress: {pct(cfg.digitGap, cfg.clockLayout === 'inline' ? -16 : 0, 40)}"
                     class="range-slider"
                   />
                 </label>
 
-                <label class="slider-field">
-                  <span class="slider-label">Line gap</span>
-                  <span class="slider-val">{cfg.minY - cfg.hourY} px</span>
-                  <input
-                    type="range"
-                    min="80"
-                    max="240"
-                    value={Math.max(80, Math.min(240, cfg.minY - cfg.hourY))}
-                    oninput={(e) => {
-                      const gap = Number((e.currentTarget as HTMLInputElement).value);
-                      cfg.minY = Math.max(140, Math.min(340, cfg.hourY + gap));
-                      markEdited();
-                    }}
-                    style="--slider-progress: {pct(Math.max(80, Math.min(240, cfg.minY - cfg.hourY)), 80, 240)}"
-                    class="range-slider"
-                  />
-                </label>
+                {#if cfg.clockLayout === 'inline'}
+                  <label class="slider-field">
+                    <span class="slider-label">Colon gap</span>
+                    <span class="slider-val">{cfg.colonGap ?? 16} px</span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="64"
+                      bind:value={cfg.colonGap}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.colonGap ?? 16, 0, 64)}"
+                      class="range-slider"
+                    />
+                  </label>
 
-                <label class="slider-field">
-                  <span class="slider-label">Hours Y</span>
-                  <span class="slider-val">{cfg.hourY}</span>
-                  <input
-                    type="range"
-                    min="16"
-                    max="240"
-                    bind:value={cfg.hourY}
-                    oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.hourY, 16, 240)}"
-                    class="range-slider"
-                  />
-                </label>
+                  <label class="slider-field">
+                    <span class="slider-label">Colon size</span>
+                    <span class="slider-val">{cfg.colonSize ?? 100}%</span>
+                    <input
+                      type="range"
+                      min="40"
+                      max="160"
+                      bind:value={cfg.colonSize}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.colonSize ?? 100, 40, 160)}"
+                      class="range-slider"
+                    />
+                  </label>
 
-                <label class="slider-field">
-                  <span class="slider-label">Minutes Y</span>
-                  <span class="slider-val">{cfg.minY}</span>
-                  <input
-                    type="range"
-                    min="140"
-                    max="340"
-                    bind:value={cfg.minY}
-                    oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.minY, 140, 340)}"
-                    class="range-slider"
-                  />
-                </label>
+                  <label class="slider-field">
+                    <span class="slider-label">Colon X</span>
+                    <span class="slider-val">{cfg.colonOffsetX ?? 0}</span>
+                    <input
+                      type="range"
+                      min="-30"
+                      max="30"
+                      bind:value={cfg.colonOffsetX}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.colonOffsetX ?? 0, -30, 30)}"
+                      class="range-slider"
+                    />
+                  </label>
+
+                  <label class="slider-field">
+                    <span class="slider-label">Colon Y</span>
+                    <span class="slider-val">{cfg.colonOffsetY ?? 0}</span>
+                    <input
+                      type="range"
+                      min="-30"
+                      max="30"
+                      bind:value={cfg.colonOffsetY}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.colonOffsetY ?? 0, -30, 30)}"
+                      class="range-slider"
+                    />
+                  </label>
+
+                  <label class="slider-field">
+                    <span class="slider-label">Time Y</span>
+                    <span class="slider-val">{cfg.hourY}</span>
+                    <input
+                      type="range"
+                      min="16"
+                      max="380"
+                      bind:value={cfg.hourY}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.hourY, 16, 380)}"
+                      class="range-slider"
+                    />
+                  </label>
+                {:else}
+                  <label class="slider-field">
+                    <span class="slider-label">Line gap</span>
+                    <span class="slider-val">{cfg.minY - cfg.hourY} px</span>
+                    <input
+                      type="range"
+                      min="80"
+                      max="240"
+                      value={Math.max(80, Math.min(240, cfg.minY - cfg.hourY))}
+                      oninput={(e) => {
+                        const gap = Number((e.currentTarget as HTMLInputElement).value);
+                        cfg.minY = Math.max(140, Math.min(340, cfg.hourY + gap));
+                        markEdited();
+                      }}
+                      style="--slider-progress: {pct(Math.max(80, Math.min(240, cfg.minY - cfg.hourY)), 80, 240)}"
+                      class="range-slider"
+                    />
+                  </label>
+
+                  <label class="slider-field">
+                    <span class="slider-label">Hours Y</span>
+                    <span class="slider-val">{cfg.hourY}</span>
+                    <input
+                      type="range"
+                      min="16"
+                      max="240"
+                      bind:value={cfg.hourY}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.hourY, 16, 240)}"
+                      class="range-slider"
+                    />
+                  </label>
+
+                  <label class="slider-field">
+                    <span class="slider-label">Minutes Y</span>
+                    <span class="slider-val">{cfg.minY}</span>
+                    <input
+                      type="range"
+                      min="140"
+                      max="340"
+                      bind:value={cfg.minY}
+                      oninput={markEdited}
+                      style="--slider-progress: {pct(cfg.minY, 140, 340)}"
+                      class="range-slider"
+                    />
+                  </label>
+                {/if}
 
                 <label class="slider-field">
                   <span class="slider-label">Digit cell width</span>
                   <span class="slider-val">{cfg.digitW}</span>
                   <input
                     type="range"
-                    min="64"
-                    max="160"
+                    min={cfg.clockLayout === 'inline' ? 28 : 64}
+                    max={cfg.clockLayout === 'inline' ? 96 : 160}
                     bind:value={cfg.digitW}
                     oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.digitW, 64, 160)}"
+                    style="--slider-progress: {pct(cfg.digitW, cfg.clockLayout === 'inline' ? 28 : 64, cfg.clockLayout === 'inline' ? 96 : 160)}"
                     class="range-slider"
                   />
                 </label>
@@ -2012,11 +2325,11 @@
                   <span class="slider-val">{cfg.digitH}</span>
                   <input
                     type="range"
-                    min="80"
+                    min={cfg.clockLayout === 'inline' ? 48 : 80}
                     max="180"
                     bind:value={cfg.digitH}
                     oninput={markEdited}
-                    style="--slider-progress: {pct(cfg.digitH, 80, 180)}"
+                    style="--slider-progress: {pct(cfg.digitH, cfg.clockLayout === 'inline' ? 48 : 80, 180)}"
                     class="range-slider"
                   />
                 </label>
@@ -2317,6 +2630,66 @@
                   />
                 </label>
               </div>
+
+              <div class="section-group">
+                <h2>Edge shadow</h2>
+                <div class="mode-seg" role="group" aria-label="Edge shadow sides">
+                  <div class="seg-track" style="gap: 2px">
+                    {#each [
+                      ['bgFadeTop', 'Top'],
+                      ['bgFadeBottom', 'Bottom'],
+                      ['bgFadeLeft', 'Left'],
+                      ['bgFadeRight', 'Right'],
+                    ] as [key, label]}
+                      <button
+                        type="button"
+                        class="mode-seg-btn"
+                        style={cfg[key as 'bgFadeTop' | 'bgFadeBottom' | 'bgFadeLeft' | 'bgFadeRight'] ? 'background: var(--primary); color: var(--primary-text); font-weight: 700;' : undefined}
+                        aria-pressed={!!cfg[key as 'bgFadeTop' | 'bgFadeBottom' | 'bgFadeLeft' | 'bgFadeRight']}
+                        onclick={() => {
+                          const k = key as 'bgFadeTop' | 'bgFadeBottom' | 'bgFadeLeft' | 'bgFadeRight';
+                          cfg[k] = !cfg[k];
+                          if (cfg[k] && !(cfg.bgFadeIntensity ?? 0)) cfg.bgFadeIntensity = 60;
+                          markDirty();
+                        }}
+                      >
+                        {label}
+                      </button>
+                    {/each}
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <label class="slider-field">
+                    <span class="slider-label">Intensity</span>
+                    <span class="slider-val">{cfg.bgFadeIntensity ?? 0}%</span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="1"
+                      bind:value={cfg.bgFadeIntensity}
+                      oninput={markDirty}
+                      style="--slider-progress: {pct(cfg.bgFadeIntensity ?? 0, 0, 100)}"
+                      class="range-slider"
+                    />
+                  </label>
+                  <label class="slider-field">
+                    <span class="slider-label">Fade length</span>
+                    <span class="slider-val">{cfg.bgFadeLength ?? 35}%</span>
+                    <input
+                      type="range"
+                      min="5"
+                      max="100"
+                      step="1"
+                      bind:value={cfg.bgFadeLength}
+                      oninput={markDirty}
+                      style="--slider-progress: {pct(cfg.bgFadeLength ?? 35, 5, 100)}"
+                      class="range-slider"
+                    />
+                  </label>
+                </div>
+              </div>
+
               <div class="row" style="align-items: center; justify-content: space-between">
                 <span class="image-hint">Drag preview to pan · scroll to zoom</span>
                 <button type="button" class="btn" onclick={resetBgTransform}>Reset image</button>
@@ -2324,6 +2697,36 @@
             {:else}
               <p class="image-hint">Upload an image to adjust crop, exposure, contrast, saturation, blur, and vignette.</p>
             {/if}
+          </div>
+        </div>
+
+        <!-- Presets tab -->
+        <div
+          role="tabpanel"
+          aria-labelledby="tab-presets"
+          hidden={activeTab !== 'presets' ? true : undefined}
+        >
+          <div class="panel tab-panel-body">
+            <div class="preset-grid">
+              {#each Object.keys(PRESETS) as name}
+                <button
+                  type="button"
+                  class="preset-card"
+                  aria-pressed={activePreset === name}
+                  onclick={() => applyPreset(name)}
+                >
+                  <div class="preset-bezel">
+                    <canvas
+                      width={SCREEN_W}
+                      height={SCREEN_H}
+                      class="preset-thumb"
+                      {@attach renderPresetThumb(name)}
+                    ></canvas>
+                  </div>
+                  <span class="preset-name">{name}</span>
+                </button>
+              {/each}
+            </div>
           </div>
         </div>
       </div>

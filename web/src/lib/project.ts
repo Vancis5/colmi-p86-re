@@ -1,5 +1,5 @@
 /** Versioned JSON project save/load for P86 Studio (zero dependencies). */
-import type { FaceMode, HandStyle, StudioConfig } from './builder.ts';
+import type { ClockLayout, FaceMode, HandStyle, StudioConfig } from './builder.ts';
 
 export const PROJECT_VERSION = 1;
 export const MAX_ANIM_FRAMES = 12;
@@ -25,6 +25,7 @@ export interface P86ProjectFile {
 }
 
 const VALID_MODES = new Set<FaceMode>(['digital', 'weekday', 'telemetry', 'analog', 'animated']);
+const VALID_CLOCK_LAYOUTS = new Set<ClockLayout>(['stacked', 'inline']);
 const VALID_DIAL_STYLES = new Set<StudioConfig['dialStyle']>(['typography', 'ticks', 'minimal', 'none']);
 const VALID_HAND_STYLES = new Set<HandStyle>(['baton', 'blade', 'needle']);
 
@@ -53,6 +54,20 @@ function optNum(obj: Record<string, unknown>, key: string): number | undefined {
   const v = obj[key];
   if (v === undefined) return undefined;
   if (!isFiniteNum(v)) throw new Error(`Invalid numeric field: config.${key}`);
+  return v;
+}
+
+function optStr(obj: Record<string, unknown>, key: string): string | undefined {
+  const v = obj[key];
+  if (v === undefined) return undefined;
+  if (!isStr(v)) throw new Error(`Invalid string field: config.${key}`);
+  return v;
+}
+
+function optBool(obj: Record<string, unknown>, key: string): boolean | undefined {
+  const v = obj[key];
+  if (v === undefined) return undefined;
+  if (!isBool(v)) throw new Error(`Invalid boolean field: config.${key}`);
   return v;
 }
 
@@ -123,6 +138,10 @@ export function parseProject(rawJson: string): P86ProjectFile {
   if (handStyle !== undefined && !VALID_HAND_STYLES.has(handStyle)) {
     throw new Error(`Invalid handStyle: ${String(c.handStyle)}`);
   }
+  const clockLayout = c.clockLayout === undefined ? undefined : (c.clockLayout as ClockLayout);
+  if (clockLayout !== undefined && !VALID_CLOCK_LAYOUTS.has(clockLayout)) {
+    throw new Error(`Invalid clockLayout: ${String(c.clockLayout)}`);
+  }
 
   const config: SerializableStudioConfig = {
     mode: c.mode as FaceMode,
@@ -135,17 +154,30 @@ export function parseProject(rawJson: string): P86ProjectFile {
     bgSaturation: optNum(c, 'bgSaturation'),
     bgBlur: optNum(c, 'bgBlur'),
     bgVignette: optNum(c, 'bgVignette'),
+    bgFadeTop: optBool(c, 'bgFadeTop'),
+    bgFadeBottom: optBool(c, 'bgFadeBottom'),
+    bgFadeLeft: optBool(c, 'bgFadeLeft'),
+    bgFadeRight: optBool(c, 'bgFadeRight'),
+    bgFadeIntensity: optNum(c, 'bgFadeIntensity'),
+    bgFadeLength: optNum(c, 'bgFadeLength'),
+    textShadow: optNum(c, 'textShadow'),
     fontFamily: reqStr(c, 'fontFamily'),
     fontWeight: reqNum(c, 'fontWeight'),
     fontSize: reqNum(c, 'fontSize'),
     hourColor: reqStr(c, 'hourColor'),
     minColor: reqStr(c, 'minColor'),
+    colonColor: optStr(c, 'colonColor'),
     digitW: reqNum(c, 'digitW'),
     digitH: reqNum(c, 'digitH'),
+    clockLayout,
     timeX: optNum(c, 'timeX'),
     hourY: reqNum(c, 'hourY'),
     minY: reqNum(c, 'minY'),
     digitGap: reqNum(c, 'digitGap'),
+    colonGap: optNum(c, 'colonGap'),
+    colonSize: optNum(c, 'colonSize'),
+    colonOffsetX: optNum(c, 'colonOffsetX'),
+    colonOffsetY: optNum(c, 'colonOffsetY'),
     weekdayColor: reqStr(c, 'weekdayColor'),
     weekdaySize: reqNum(c, 'weekdaySize'),
     weekdayX: optNum(c, 'weekdayX'),

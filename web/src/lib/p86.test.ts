@@ -13,6 +13,7 @@ import {
   DAYS_SHORT,
   DIGIT_PAD,
   fitDigitLayout,
+  getInlineColonGap,
   SCREEN_H,
   SCREEN_W,
   type BuildOutput,
@@ -273,6 +274,43 @@ test('fitDigitLayout sizes cells from widest digit across 0-9 with padding and k
     const m = measureUltraWide(clamped.fontSize, String(d));
     assert.ok(m.left + m.right <= clamped.cellW - DIGIT_PAD * 2 + 0.5, `ultra-wide digit ${d} clipped`);
   }
+});
+
+test('inline clock layout places 4 digits on one row with colon gap inside 368x448', () => {
+  const measure = (size: number, ch: string): DigitMetrics => {
+    const w = size * (ch === '1' ? 0.5 : 0.8);
+    return { left: w / 2, right: w / 2, ascent: size * 0.72, descent: size * 0.04 };
+  };
+  const cfg = {
+    clockLayout: 'inline' as const,
+    fontSize: 76,
+    digitW: 52,
+    digitH: 88,
+    digitGap: -4,
+    colonGap: 20,
+    hourY: 326,
+    minY: 226,
+    timeX: 0,
+  };
+  const layout = fitDigitLayout(cfg, measure);
+  const xy = computeClockCoords(cfg, layout.cellW);
+  const colonGap = getInlineColonGap(cfg.colonGap);
+
+  // Respects narrow digitW instead of expanding past it
+  assert.equal(layout.cellW, 52);
+  // All 4 digits share hourY on one horizontal row
+  assert.equal(xy[1], 326);
+  assert.equal(xy[3], 326);
+  assert.equal(xy[5], 326);
+  assert.equal(xy[7], 326);
+  // Hour pair gap = digitGap (independent of colon), colon slot gap = getInlineColonGap(colonGap)
+  assert.equal(colonGap, 20);
+  assert.equal(xy[2] - (xy[0] + layout.cellW), cfg.digitGap);
+  assert.equal(xy[4] - (xy[2] + layout.cellW), colonGap);
+  assert.equal(xy[6] - (xy[4] + layout.cellW), cfg.digitGap);
+  // Fits strictly within screen bounds
+  assert.ok(xy[0] >= 0 && xy[6] + layout.cellW <= SCREEN_W);
+  assert.ok(xy[1] >= 0 && xy[1] + layout.cellH <= SCREEN_H);
 });
 
 test('weekday sprite arrays follow P86 0x04 SUN..SAT index order', () => {
