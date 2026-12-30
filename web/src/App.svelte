@@ -1258,11 +1258,22 @@
     document.addEventListener('click', onDocClick);
     document.addEventListener('keydown', onDocKey);
 
-    // Fade out initial opaque curtain once Unbounded font & initial build are ready
+    // Fade out spinner first, then lift the opaque curtain once Unbounded font & initial build are ready
     const liftCurtain = () => {
       const curtain = document.getElementById('curtain');
       if (!curtain || curtain.dataset.lifted) return;
       curtain.dataset.lifted = '1';
+      const spinner = curtain.querySelector('.spinner');
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (spinner && !reduced) {
+        spinner.classList.add('is-leaving');
+        setTimeout(() => {
+          curtain.style.opacity = '0';
+          curtain.style.pointerEvents = 'none';
+          setTimeout(() => curtain.remove(), 650);
+        }, 180);
+        return;
+      }
       curtain.style.opacity = '0';
       curtain.style.pointerEvents = 'none';
       setTimeout(() => curtain.remove(), 650);
